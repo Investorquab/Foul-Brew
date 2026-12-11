@@ -17,6 +17,7 @@ import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.m
 import { House } from "./bots.mjs";
 import { makeRelay, Refused, clientIp } from "./relay.mjs";
 import { makeCache } from "./cache.mjs";
+import { makeSponsorBook } from "./sponsor.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
 const REALM = process.env.REALM ?? "gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew";
@@ -54,7 +55,7 @@ const relay = makeRelay({
 // A burner gets one grant: the bond, gas and the storage deposit for one game at a bot table.
 const GRANT = 1_000_000;
 const SPONSOR_FILE = DATA + "sponsored.json";
-const sponsored = fs.existsSync(SPONSOR_FILE) ? JSON.parse(fs.readFileSync(SPONSOR_FILE, "utf8")) : { addrs: {}, days: {} };
+const sponsorBook = makeSponsorBook(fs.existsSync(SPONSOR_FILE) ? JSON.parse(fs.readFileSync(SPONSOR_FILE, "utf8")) : {});
 const hits = new Map(); // ip -> timestamps, for rate limits
 
 function limit(ip, key, max, windowMs) {
@@ -71,13 +72,8 @@ async function fundBurner(ip, body) {
   if (!sponsor) throw new Refused("no-wallet play is off on this relayer");
   const addr = String(body.address ?? "");
   if (!/^g1[02-9ac-hj-np-z]{38}$/.test(addr)) throw new Refused("bad address");
-  if (sponsored.addrs[addr]) throw new Refused("this burner was already funded");
-  const day = new Date().toISOString().slice(0, 10);
-  if ((sponsored.days[day] ?? 0) >= 300) throw new Refused("today's no-wallet seats are used up; try Adena");
-  if (!limit(ip, "sponsor", 3, 24 * 3600 * 1000)) throw new Refused("too many burners from here today");
-  sponsored.addrs[addr] = Date.now();
-  sponsored.days[day] = (sponsored.days[day] ?? 0) + 1;
-  fs.writeFileSync(SPONSOR_FILE, JSON.stringify(sponsored), { mode: 0o600 });
+  sponsorBook.take(addr, ip);
+  fs.writeFileSync(SPONSOR_FILE, JSON.stringify(sponsorBook.state), { mode: 0o600 });
   const r = await sponsor.transfer(addr, GRANT);
   log(`funded burner ${addr}`);
   return { ok: true, amount: GRANT, height: r.height ?? null };
