@@ -16,6 +16,7 @@ import * as fb from "../../../circuits/lib/foulbrew.mjs";
 import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.mjs";
 import { House } from "./bots.mjs";
 import { makeRelay, Refused } from "./relay.mjs";
+import { makeCache } from "./cache.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
 const REALM = process.env.REALM ?? "gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew";
@@ -83,14 +84,8 @@ async function fundBurner(ip, body) {
 }
 
 // ---- Reads, cached briefly so many browsers cost one chain query ----
-const cache = new Map();
-async function cached(key, ms, f) {
-  const c = cache.get(key);
-  if (c && Date.now() - c.at < ms) return c.value;
-  const value = await f();
-  cache.set(key, { at: Date.now(), value });
-  return value;
-}
+const cached = makeCache();
+const knownTables = () => cached("count", 5000, () => tableCount(provider, REALM));
 
 function reply(res, code, obj) {
   res.writeHead(code, { "content-type": "application/json", "access-control-allow-origin": ORIGIN, "access-control-allow-headers": "content-type" });
@@ -115,7 +110,7 @@ async function route(req, ip) {
   }
   if (req.method === "GET" && path === "/v1/tables") {
     return cached("tables", 5000, async () => {
-      const n = await tableCount(provider, REALM);
+      const n = await knownTables();
       const ids = [...Array(Math.min(n, 20)).keys()].map((i) => n - i);
       const tables = await Promise.all(ids.map((id) => readTable(provider, REALM, id, { logTail: 0 }).catch(() => null)));
       return { count: n, tables: tables.filter(Boolean).map(({ id, size, slow, invite, phase, seats, winner }) =>
@@ -125,6 +120,12 @@ async function route(req, ip) {
   let m = /^\/v1\/table\/(\d{1,12})$/.exec(path);
   if (req.method === "GET" && m) {
     const id = Number(m[1]);
+    // Only tables that exist reach the chain; any other id is answered here.
+    // A table opened in the last few seconds may be newer than the cached count: look again,
+    // but only for ids just past it.
+    let n = await knownTables();
+    if (id > n && id <= n + 5) n = await tableCount(provider, REALM);
+    if (id < 1 || id > n) throw new Refused("no such table");
     return cached(`t/${id}`, 1500, async () => {
       const [t, h] = await Promise.all([readTable(provider, REALM, id).catch(() => { throw new Refused("no such table"); }), cached("height", 2500, () => height(provider))]);
       return { ...t, height: h };

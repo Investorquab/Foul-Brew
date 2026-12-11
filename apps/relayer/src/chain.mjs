@@ -170,14 +170,19 @@ export function qnum(s) {
   return Number(m[1]);
 }
 
-export async function qeval(provider, pkg, expr, tries = 20) {
+// The VM refused the expression itself (a panic, a missing name): asking again gives the
+// same answer, so only network and node trouble is retried.
+const REFUSED_READ = /panic|out of range|undefined|unknown (field|package)|invalid expression|VM|cannot|nil pointer/i;
+
+export async function qeval(provider, pkg, expr, tries = 20, wait = 2000) {
   let last;
   for (let i = 0; i < tries; i++) {
     try {
       return await withTimeout(provider.evaluateExpression(pkg, expr), 20000);
     } catch (e) {
       last = e;
-      await sleep(2000);
+      if (REFUSED_READ.test(errText(e)) && !TRANSIENT.test(errText(e))) break;
+      await sleep(wait);
     }
   }
   throw last;
