@@ -13,6 +13,19 @@ export async function connect(url) {
   return GnoJSONRPCProvider.create(url);
 }
 
+// Connect, and keep trying while the node is down. Each attempt has a time limit, so an RPC that
+// hangs (rather than refusing) cannot stall the caller forever.
+export async function connectWithRetry(url, { log = console.log, timeoutMs = 20000, waitMs = 10000, create = connect } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await withTimeout(create(url), timeoutMs);
+    } catch (e) {
+      log(`RPC ${url} not reachable (attempt ${attempt}): ${String(e?.message ?? e).slice(0, 120)}; retrying in ${Math.round(waitMs / 1000)} s`);
+      await sleep(waitMs);
+    }
+  }
+}
+
 function withTimeout(p, ms) {
   let t;
   return Promise.race([p.finally(() => clearTimeout(t)), new Promise((_, rej) => { t = setTimeout(() => rej(new Error("timed out")), ms); })]);

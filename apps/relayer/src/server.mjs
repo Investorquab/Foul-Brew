@@ -14,7 +14,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import * as snarkjs from "snarkjs";
 import * as fb from "../../../circuits/lib/foulbrew.mjs";
-import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.mjs";
+import { Sender, connectWithRetry, readTable, tableCount, qeval, height } from "./chain.mjs";
 import { House } from "./bots.mjs";
 import { makeRelay, Refused, clientIp } from "./relay.mjs";
 import { makeCache } from "./cache.mjs";
@@ -30,7 +30,7 @@ const MAX_BODY = 16 * 1024;
 
 const log = (s) => console.log(`${new Date().toISOString()} ${s}`);
 const vk = { ticket: JSON.parse(fs.readFileSync(VK_DIR + "ticket_vk.json")), move: JSON.parse(fs.readFileSync(VK_DIR + "move_vk.json")) };
-const provider = await connect(RPC);
+const provider = await connectWithRetry(RPC, { log });
 const relayer = await Sender.fromMnemonic(provider, JSON.parse(fs.readFileSync(process.env.RELAYER_KEY_FILE)).mnemonic, { log });
 const DATA = process.env.DATA_DIR ?? new URL("../data/", import.meta.url).pathname;
 fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
