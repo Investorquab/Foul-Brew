@@ -198,11 +198,12 @@ func Sit(cur realm, id uint64, idCommit, seedCommit, invite string) {
 		panic("send exactly " + strconv.FormatInt(Bond, 10) + "ugnot as the bond")
 	}
 	idc := decodeHex(idCommit, 10, "identity commitment")
-	if hex.EncodeToString(idc) == "00000000000000000000" {
+	if string(idc) == string(make([]byte, 10)) {
 		panic("empty identity commitment")
 	}
+	// Compare bytes, not text: the hex decoder takes either case.
 	for _, s := range t.Seats {
-		if hex.EncodeToString(s.ID) == idCommit {
+		if string(s.ID) == string(idc) {
 			panic("identity commitment already seated")
 		}
 	}
@@ -241,7 +242,7 @@ func Ticket(cur realm, id uint64, nullifier, commit, proof string) {
 	c := checkTicket(t.ID, t.ids(false), n, commit, proof)
 	t.spent(n)
 	for _, k := range t.Tickets {
-		if hex.EncodeToString(k) == commit {
+		if string(k) == string(c) {
 			panic("duplicate ticket")
 		}
 	}
