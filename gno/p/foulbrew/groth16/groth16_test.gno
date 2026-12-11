@@ -67,3 +67,22 @@ func TestWrongLengthRejected(t *testing.T) {
 		t.Fatal("short proof accepted")
 	}
 }
+
+// A public signal and the same signal plus the field order r are equal inside the proof
+// system. If both were accepted, one proof could be replayed under a second nullifier.
+func TestSignalPlusFieldOrderRejected(t *testing.T) {
+	pub := ParseList(spikerPub)
+	carry := 0
+	alias := make([]byte, 32)
+	for i := 31; i >= 0; i-- {
+		s := int(pub[0][i]) + int(r[i]) + carry
+		alias[i], carry = byte(s), s>>8
+	}
+	if carry != 0 {
+		t.Skip("nullifier + r does not fit in 32 bytes")
+	}
+	pub[0] = alias
+	if Verify(tk, proofOf(spikerProof), pub) {
+		t.Fatal("nullifier + r accepted: the same proof would spend a second nullifier")
+	}
+}

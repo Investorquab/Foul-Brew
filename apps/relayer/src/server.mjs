@@ -15,7 +15,7 @@ import * as snarkjs from "snarkjs";
 import * as fb from "../../../circuits/lib/foulbrew.mjs";
 import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.mjs";
 import { House } from "./bots.mjs";
-import { expectedPublics } from "./publics.mjs";
+import { makeRelay, Refused } from "./relay.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
 const REALM = process.env.REALM ?? "gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew";
@@ -25,18 +25,10 @@ const ORIGIN = process.env.ALLOW_ORIGIN ?? "*";
 const VK_DIR = process.env.ZK_DIR ?? new URL("../../../zk/", import.meta.url).pathname; // proving and verifying keys
 const MAX_BODY = 16 * 1024;
 
-const PHASE = { TICKETS: 1, NIGHT: 3, REVEAL: 5, END_REVEAL: 6 };
-const KINDS = {
-  ticket: { func: "Ticket", circuit: "ticket", phases: [PHASE.TICKETS], gas: 30_000_000 },
-  night: { func: "NightMove", circuit: "move", phases: [PHASE.NIGHT], gas: 30_000_000 },
-  reveal: { func: "RevealRole", circuit: "move", phases: [PHASE.REVEAL, PHASE.END_REVEAL], gas: 30_000_000 },
-};
-
 const log = (s) => console.log(`${new Date().toISOString()} ${s}`);
 const vk = { ticket: JSON.parse(fs.readFileSync(VK_DIR + "ticket_vk.json")), move: JSON.parse(fs.readFileSync(VK_DIR + "move_vk.json")) };
 const provider = await connect(RPC);
 const relayer = await Sender.fromMnemonic(provider, JSON.parse(fs.readFileSync(process.env.RELAYER_KEY_FILE)).mnemonic, { log });
-const seen = new Set(); // nullifiers already accepted by this process
 const DATA = process.env.DATA_DIR ?? new URL("../data/", import.meta.url).pathname;
 fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
 const keyFile = (env) => (process.env[env] ? JSON.parse(fs.readFileSync(process.env[env], "utf8")) : null);
@@ -49,52 +41,13 @@ const house = botKeys
 const sponsorKey = keyFile("SPONSOR_KEY_FILE");
 const sponsor = sponsorKey ? await Sender.fromMnemonic(provider, sponsorKey.mnemonic, { log }) : null;
 
-class Refused extends Error {}
-
-async function relay(kind, body) {
-  const k = KINDS[kind];
-  const table = Number(body.table);
-  if (!Number.isSafeInteger(table) || table < 1) throw new Refused("bad table");
-  const pub = body.publicSignals;
-  if (!Array.isArray(pub) || pub.length !== (kind === "ticket" ? 6 : 9) || !pub.every((x) => /^\d{1,78}$/.test(String(x)))) {
-    throw new Refused("bad public signals");
-  }
-  const nul = fb.hex32(pub[0]);
-  if (seen.has(`${table}/${nul}`)) throw new Refused("this proof was already relayed");
-
-  const t = await readTable(provider, REALM, table);
-  if (!k.phases.includes(t.phase)) throw new Refused("the table is not in the phase for this proof");
-  const want = expectedPublics(kind, t).map(String);
-  if (want.some((w, i) => w !== String(pub[i + 2]))) throw new Refused("proof is for a different table state");
-  if ((await qeval(provider, REALM, `tables[${table - 1}].used["${nul}"]`)).startsWith("(true")) {
-    throw new Refused("this proof was already used");
-  }
-  let valid = false;
-  try {
-    valid = await snarkjs.groth16.verify(vk[k.circuit], pub.map(String), body.proof, { info() {}, warn() {}, error() {}, debug() {} });
-  } catch {}
-  if (!valid) throw new Refused("invalid proof");
-
-  let proofHex;
-  try {
-    proofHex = fb.proofHex(body.proof);
-  } catch {
-    throw new Refused("bad proof encoding");
-  }
-  const out = BigInt(pub[1]);
-  const args = kind === "ticket"
-    ? [table, nul, out.toString(16).padStart(20, "0"), proofHex]
-    : [table, nul, Number(out), proofHex];
-  seen.add(`${table}/${nul}`);
-  try {
-    const r = await relayer.call(REALM, k.func, args, { gas: k.gas });
-    log(`${kind} table ${table}: ${r.ambiguous ? "landed" : `h=${r.height} gas=${r.gasUsed}`}`);
-    return { ok: true, hash: r.hash ?? null, height: r.height ?? null };
-  } catch (e) {
-    if (!e.landed) seen.delete(`${table}/${nul}`);
-    throw new Refused(`the chain refused it: ${String(e.message).replace(/\s+/g, " ").slice(0, 200)}`);
-  }
-}
+const relay = makeRelay({
+  readTable: (id) => readTable(provider, REALM, id),
+  isUsed: async (table, nul) => (await qeval(provider, REALM, `tables[${table - 1}].used["${nul}"]`)).startsWith("(true"),
+  verify: (circuit, pub, proof) => snarkjs.groth16.verify(vk[circuit], pub, proof, { info() {}, warn() {}, error() {}, debug() {} }),
+  send: (func, args, gas) => relayer.call(REALM, func, args, { gas }),
+  log,
+});
 
 // ---- No-wallet burners ----
 // A burner gets one grant: the bond, gas and the storage deposit for one game at a bot table.
