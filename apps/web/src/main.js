@@ -78,7 +78,7 @@ async function landing() {
           <button class="primary" id="play-burner">Play with no wallet</button>
           <button id="play-adena">Play with Adena</button>
         </div>
-        <p class="small muted" style="margin-top:10px">No wallet: this browser makes a throwaway key and the house sponsor funds the seat. Adena: your own wallet and testnet GNOT.</p>
+        <p class="small muted" style="margin-top:10px">No wallet: this browser makes a throwaway key and the house sponsor funds the seat. Adena: your own wallet and testnet GNOT. You approve once, when you sit down; that approval also lets this tab sign your later moves for this game only, for four hours.</p>
         <p class="status" id="say"></p>
       </div>
     </section>

@@ -3,7 +3,7 @@
 // A transaction is signed once with a fixed sequence number and the same bytes are resent
 // until the chain's sequence moves past it. A transaction can therefore run at most once,
 // however often a flaky node times out or answers from a stale height.
-import { GnoJSONRPCProvider, GnoWallet, MsgCall, MsgSend, decodeTxMessages } from "@gnolang/gno-js-client";
+import { GnoJSONRPCProvider, GnoWallet, MsgCall, MsgSend, MsgCreateSession, MsgRevokeSession, decodeTxMessages, secp256k1PubKeyToAny } from "@gnolang/gno-js-client";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -21,9 +21,12 @@ function withTimeout(p, ms) {
 const errText = (e) => [e?.name, e?.message, e?.log].filter(Boolean).join(": ");
 
 export class Sender {
-  constructor(provider, wallet, { gasPrice = 0.001, log = () => {} } = {}) {
+  // With session = { master }, this.wallet holds a session key: calls name the master as caller,
+  // and the transaction is signed with the session account's number and sequence.
+  constructor(provider, wallet, { gasPrice = 0.001, log = () => {}, session = null } = {}) {
     this.provider = provider;
     this.wallet = wallet;
+    this.session = session;
     this.gasPrice = gasPrice; // ugnot per gas
     this.log = log;
     this.seq = null;
@@ -36,8 +39,25 @@ export class Sender {
     return new Sender(provider, w, opts);
   }
 
+  // A sender that signs with a session key the master account created for it.
+  static async fromSessionKey(provider, privateKey, master, opts) {
+    const w = await GnoWallet.fromPrivateKey(privateKey);
+    w.connect(provider);
+    return new Sender(provider, w, { ...opts, session: { master } });
+  }
+
   address() {
+    return this.session ? Promise.resolve(this.session.master) : this.wallet.getAddress();
+  }
+
+  signerAddress() {
     return this.wallet.getAddress();
+  }
+
+  async #account() {
+    if (!this.session) return { number: await this.wallet.getAccountNumber(), seq: await this.wallet.getAccountSequence() };
+    const s = await this.provider.getSession(this.session.master, await this.signerAddress());
+    return { number: Number(s.account_number ?? 0), seq: Number(s.sequence ?? 0), info: s };
   }
 
   // The highest sequence any of a few reads reports. A lagging node can only report lower.
@@ -45,7 +65,7 @@ export class Sender {
     let best = -1;
     for (let i = 0; i < reads; i++) {
       try {
-        best = Math.max(best, await withTimeout(this.wallet.getAccountSequence(), 15000));
+        best = Math.max(best, (await withTimeout(this.#account(), 15000)).seq);
       } catch {}
     }
     return best;
@@ -55,7 +75,7 @@ export class Sender {
     if (this.seq !== null) return;
     for (let i = 0; i < 20 && (this.accountNumber === undefined || this.seq === null); i++) {
       try {
-        this.accountNumber ??= await withTimeout(this.wallet.getAccountNumber(), 15000);
+        this.accountNumber ??= (await withTimeout(this.#account(), 15000)).number;
         const s = await this.chainSeq();
         if (s >= 0) this.seq = s;
       } catch (e) {
@@ -82,7 +102,13 @@ export class Sender {
     });
   }
 
+  // Any other message(s), already encoded as Any.
+  raw(message, label, opts = {}) {
+    return this.#enqueue(() => this.#send(message, label, opts));
+  }
+
   transfer(to, ugnot, opts = {}) {
+    if (this.session) throw new Error("a session key does not send coins");
     return this.#enqueue(async () => {
       const msg = { from_address: await this.address(), to_address: to, amount: `${ugnot}ugnot` };
       return this.#send({ type_url: "/bank.MsgSend", value: MsgSend.encode(msg).finish() }, "send", { gas: 2_000_000, ...opts });
@@ -93,11 +119,15 @@ export class Sender {
     await this.ready();
     const seq = this.seq;
     const fee = { gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas * this.gasPrice) + 1}ugnot` };
-    const tx = { messages: [message], fee, memo: "", signatures: [] };
+    const tx = { messages: Array.isArray(message) ? message : [message], fee, memo: "", signatures: [] };
     let signed;
     for (let i = 0; !signed; i++) {
       try {
         signed = await this.wallet.signTransaction(tx, decodeTxMessages, { accountNumber: String(this.accountNumber), sequence: String(seq) });
+        if (this.session) {
+          const addr = await this.signerAddress();
+          signed = { ...signed, signatures: signed.signatures.map((x) => ({ ...x, session_addr: addr })) };
+        }
       } catch (e) {
         if (i > 10) throw e;
         await sleep(2000);
@@ -238,3 +268,41 @@ export async function readTable(provider, pkg, id, { logTail = 40 } = {}) {
 export async function tableCount(provider, pkg) {
   return qnum(await qeval(provider, pkg, "nextID")) - 1;
 }
+
+// ---- Session keys (tm2 auth sessions) ----
+
+export const SESSION_SPEND_PERIOD = 86400;
+
+// A new session key: a fresh secp256k1 key whose only power, once the master approves it, is to
+// call one realm until it expires, within a daily coin cap.
+export async function newSessionKey() {
+  const priv = new Uint8Array(32);
+  globalThis.crypto.getRandomValues(priv);
+  return sessionKeyFrom(priv);
+}
+
+export async function sessionKeyFrom(priv) {
+  const wallet = await GnoWallet.fromPrivateKey(priv);
+  const pub = await wallet.getSigner().getPublicKey();
+  return {
+    wallet,
+    priv,
+    address: await wallet.getAddress(),
+    pubKeyAny: secp256k1PubKeyToAny(pub),
+  };
+}
+
+// The MsgCreateSession that limits a key to calls into one realm.
+export function createSessionMsg({ master, key, realm, hours = 4, spendLimitUgnot = 1_000_000 }) {
+  return {
+    creator: master,
+    session_key: key.pubKeyAny,
+    expires_at: BigInt(Math.floor(Date.now() / 1000) + hours * 3600),
+    allow_paths: [`vm/exec:${realm}`],
+    spend_limit: `${spendLimitUgnot}ugnot`,
+    spend_period: BigInt(SESSION_SPEND_PERIOD),
+  };
+}
+
+export const encodeCreateSession = (m) => ({ type_url: "/auth.m_create_session", value: MsgCreateSession.encode(m).finish() });
+export const encodeRevokeSession = (m) => ({ type_url: "/auth.m_revoke_session", value: MsgRevokeSession.encode(m).finish() });
