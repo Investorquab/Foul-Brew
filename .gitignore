@@ -1,0 +1,8 @@
+private/
+*.env
+node_modules/
+circuits/build/
+.env*
+!.env.example
+*.ptau
+*.zkey

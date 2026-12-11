@@ -1,0 +1,6 @@
+Foul Brew borrows from these projects:
+
+- Hush (github.com/sontrh/hush), MIT licence: the pairing-check layout of its Semaphore
+  Groth16 verifier, followed in gno/p/foulbrew/groth16.
+- circomlib (github.com/iden3/circomlib), GPL-3.0: Poseidon, bit decomposition and
+  comparator templates, used by the circuits at build time (not copied into this repo).
