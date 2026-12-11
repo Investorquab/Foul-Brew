@@ -10,10 +10,15 @@ class H(http.server.BaseHTTPRequestHandler):
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
                     data = r.read(); self.send_response(r.status)
-                    self.send_header('content-type', 'application/json'); self.send_header('content-length', str(len(data))); self.end_headers(); self.wfile.write(data); return
+                    self.send_header('content-type', 'application/json'); self.send_header('content-length', str(len(data))); self._cors(); self.end_headers(); self.wfile.write(data); return
             except Exception as e:
                 err = str(e)
-        self.send_response(502); self.end_headers(); self.wfile.write(err.encode())
+        self.send_response(502); self._cors(); self.end_headers(); self.wfile.write(err.encode())
+    def _cors(self):
+        # Local testing only: lets a page on localhost call the forwarder.
+        self.send_header('access-control-allow-origin', '*'); self.send_header('access-control-allow-headers', 'content-type')
+    def do_OPTIONS(self):
+        self.send_response(204); self._cors(); self.send_header('access-control-allow-methods', 'GET, POST'); self.end_headers()
     def do_POST(self): self._go(self.rfile.read(int(self.headers.get('content-length', 0))))
     def do_GET(self): self._go()
     def log_message(self, *a): pass

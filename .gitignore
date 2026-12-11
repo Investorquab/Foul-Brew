@@ -6,3 +6,6 @@ circuits/build/
 !.env.example
 *.ptau
 *.zkey
+apps/relayer/data/
+apps/web/public/zk/
+apps/web/dist/

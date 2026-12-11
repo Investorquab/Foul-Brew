@@ -3,7 +3,7 @@
 // A transaction is signed once with a fixed sequence number and the same bytes are resent
 // until the chain's sequence moves past it. A transaction can therefore run at most once,
 // however often a flaky node times out or answers from a stale height.
-import { GnoJSONRPCProvider, GnoWallet, MsgCall, decodeTxMessages } from "@gnolang/gno-js-client";
+import { GnoJSONRPCProvider, GnoWallet, MsgCall, MsgSend, decodeTxMessages } from "@gnolang/gno-js-client";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -66,20 +66,34 @@ export class Sender {
     if (this.seq === null) throw new Error("could not read the account");
   }
 
-  // Calls are queued so one key never has two transactions in flight.
-  call(pkg, func, args, opts = {}) {
-    const run = this.queue.then(() => this.#call(pkg, func, args, opts));
+  // Transactions are queued so one key never has two in flight.
+  #enqueue(fn) {
+    const run = this.queue.then(fn);
     this.queue = run.catch(() => {});
     return run;
   }
 
-  async #call(pkg, func, args, { send = 0, gas = 5_000_000, tries = 40 } = {}) {
+  call(pkg, func, args, opts = {}) {
+    return this.#enqueue(async () => {
+      const caller = await this.address();
+      const { send = 0 } = opts;
+      const msg = { caller, send: send ? `${send}ugnot` : "", max_deposit: "", pkg_path: pkg, func, args: args.map(String) };
+      return this.#send({ type_url: "/vm.m_call", value: MsgCall.encode(msg).finish() }, func, opts);
+    });
+  }
+
+  transfer(to, ugnot, opts = {}) {
+    return this.#enqueue(async () => {
+      const msg = { from_address: await this.address(), to_address: to, amount: `${ugnot}ugnot` };
+      return this.#send({ type_url: "/bank.MsgSend", value: MsgSend.encode(msg).finish() }, "send", { gas: 2_000_000, ...opts });
+    });
+  }
+
+  async #send(message, func, { gas = 5_000_000, tries = 40 } = {}) {
     await this.ready();
     const seq = this.seq;
-    const caller = await this.address();
-    const msg = { caller, send: send ? `${send}ugnot` : "", max_deposit: "", pkg_path: pkg, func, args: args.map(String) };
     const fee = { gas_wanted: BigInt(gas), gas_fee: `${Math.ceil(gas * this.gasPrice) + 1}ugnot` };
-    const tx = { messages: [{ type_url: "/vm.m_call", value: MsgCall.encode(msg).finish() }], fee, memo: "", signatures: [] };
+    const tx = { messages: [message], fee, memo: "", signatures: [] };
     let signed;
     for (let i = 0; !signed; i++) {
       try {
@@ -184,18 +198,43 @@ export async function qbytes(provider, pkg, expr) {
 
 export const hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
 
-// Everything a client or the relayer needs to build or check a proof for a table.
-export async function readTable(provider, pkg, id) {
-  const t = `tables[${id - 1}]`;
-  const [phase, round, size, nSeats, nTickets, deadline] = await Promise.all(
-    ["Phase", "Round", "Size", "len(" + t + ".Seats)", "len(" + t + ".Tickets)", "Deadline"].map((f) =>
-      qeval(provider, pkg, f.startsWith("len(") ? f : `${t}.${f}`).then(qnum)));
-  const seats = await Promise.all([...Array(nSeats).keys()].map(async (i) => ({
-    id: hex(await qbytes(provider, pkg, `${t}.Seats[${i}].ID`)),
-    alive: (await qeval(provider, pkg, `${t}.Seats[${i}].Alive`)).startsWith("(true"),
-    addr: /g1[0-9a-z]{38}/.exec(await qeval(provider, pkg, `${t}.Seats[${i}].Addr`))?.[0],
-  })));
-  const tickets = await Promise.all([...Array(nTickets).keys()].map(async (k) => hex(await qbytes(provider, pkg, `${t}.Tickets[${k}]`))));
-  const roles = [...(await qbytes(provider, pkg, `${t}.Roles`))];
-  return { id, phase, round, size, deadline, seats, tickets, roles };
+// One qeval call that serialises a whole table to JSON inside the VM. qeval accepts a function
+// literal, so clients need no getter in the realm and the read is a single round trip.
+const SNAPSHOT = (id, logTail) => `func() string {
+  t := tables[${id - 1}]
+  h := "0123456789abcdef"
+  hx := func(b []byte) string { s := ""; for _, c := range b { s += string(h[c>>4]) + string(h[c&15]) }; return s }
+  it := func(n int64) string { if n == 0 { return "0" }; m := ""; if n < 0 { m = "-"; n = -n }; s := ""; for n > 0 { s = string(h[n%10]) + s; n /= 10 }; return m + s }
+  bo := func(b bool) string { if b { return "true" }; return "false" }
+  q := func(s string) string { o := "\\""; for i := 0; i < len(s); i++ { c := s[i]; if c == '"' || c == '\\\\' { o += "\\\\" + string(c) } else if c < 32 { o += " " } else { o += string(c) } }; return o + "\\"" }
+  o := "{\\"id\\":" + it(int64(t.ID)) + ",\\"size\\":" + it(int64(t.Size)) + ",\\"slow\\":" + bo(t.Slow) + ",\\"invite\\":" + bo(t.Invite != nil)
+  o += ",\\"phase\\":" + it(int64(t.Phase)) + ",\\"round\\":" + it(int64(t.Round)) + ",\\"deadline\\":" + it(t.Deadline)
+  o += ",\\"creator\\":" + q(t.Creator.String()) + ",\\"winner\\":" + q(t.Winner) + ",\\"proofs\\":" + it(int64(t.proofs)) + ",\\"pending\\":" + it(int64(t.pending))
+  o += ",\\"seats\\":["
+  for i, x := range t.Seats {
+    if i > 0 { o += "," }
+    o += "{\\"addr\\":" + q(x.Addr.String()) + ",\\"id\\":" + q(hx(x.ID)) + ",\\"alive\\":" + bo(x.Alive) + ",\\"revealed\\":" + bo(x.Revealed)
+    o += ",\\"slot\\":" + it(int64(x.Slot)) + ",\\"vote\\":" + it(int64(x.Vote)) + ",\\"seed\\":" + bo(x.Seed != nil) + ",\\"paid\\":" + bo(x.Paid) + ",\\"said\\":" + q(x.Said) + "}"
+  }
+  o += "],\\"tickets\\":["
+  for i, k := range t.Tickets { if i > 0 { o += "," }; o += q(hx(k)) }
+  o += "],\\"roles\\":["
+  for i, r := range t.Roles { if i > 0 { o += "," }; o += it(int64(r)) }
+  o += "],\\"log\\":["
+  from := len(t.Log) - ${logTail}
+  if from < 0 { from = 0 }
+  for i := from; i < len(t.Log); i++ { if i > from { o += "," }; o += q(t.Log[i]) }
+  return o + "]}"
+}()`;
+
+export async function readTable(provider, pkg, id, { logTail = 40 } = {}) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error("bad table id");
+  const s = await qeval(provider, pkg, SNAPSHOT(id, logTail));
+  const m = /^\(("(?:[^"\\]|\\.)*") string\)$/s.exec(s.trim());
+  if (!m) throw new Error(`no such table or bad read: ${s.slice(0, 120)}`);
+  return JSON.parse(new TextDecoder().decode(goUnquote(m[1])));
+}
+
+export async function tableCount(provider, pkg) {
+  return qnum(await qeval(provider, pkg, "nextID")) - 1;
 }

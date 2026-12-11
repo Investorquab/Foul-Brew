@@ -21,7 +21,7 @@ export const trunc80 = (x) => BigInt(x) & MASK80;
 export function randomSecret() {
   const b = new Uint8Array(31);
   globalThis.crypto.getRandomValues(b);
-  return BigInt("0x" + Buffer.from(b).toString("hex"));
+  return BigInt("0x" + [...b].map((x) => x.toString(16).padStart(2, "0")).join(""));
 }
 
 export async function idCommit(idSecret) {
@@ -96,8 +96,8 @@ export function moveInput({ tableId, round, mode, roles, seats, tickets, idSecre
 }
 
 // ---- The deal, identical to gno/p/foulbrew/hiddenrole (Seed, Deal, Counts) ----
-import { createHash } from "node:crypto";
-const sha256 = (buf) => new Uint8Array(createHash("sha256").update(buf).digest());
+import { sha256 as nobleSha256 } from "@noble/hashes/sha2";
+const sha256 = (buf) => nobleSha256(buf);
 const u64be = (x) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(x)); return b; };
 const cat = (...xs) => { const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of xs) { out.set(x, o); o += x.length; } return out; };
 export const bytes10 = (x) => { const h = BigInt(x).toString(16).padStart(20, "0"); return Uint8Array.from(h.match(/../g).map((c) => parseInt(c, 16))); };

@@ -1,0 +1,150 @@
+/* Table Top: a tavern table seen from above. Dark wood, candle amber, parchment cards. */
+:root {
+  --wood-0: #1c120c;
+  --wood-1: #2a1b12;
+  --wood-2: #3a2619;
+  --felt: #23301f;
+  --amber: #e9a73b;
+  --amber-dim: #a8742a;
+  --parchment: #efe3c8;
+  --ink: #2b2118;
+  --text: #eadfca;
+  --muted: #b5a487;
+  --poison: #7fbf4d;
+  --blood: #c0503b;
+  --herb: #6fb7a6;
+  --radius: 14px;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  color: var(--text);
+  font: 16px/1.5 var(--sans);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(233, 167, 59, 0.12), transparent 60%),
+    repeating-linear-gradient(90deg, var(--wood-1) 0 120px, var(--wood-0) 120px 122px, var(--wood-1) 122px 240px),
+    var(--wood-1);
+}
+a { color: var(--amber); }
+button, .btn {
+  font: 600 15px/1 var(--sans);
+  border: 1px solid var(--amber-dim);
+  background: linear-gradient(#3e2a1b, #2c1d13);
+  color: var(--text);
+  padding: 12px 16px;
+  border-radius: 10px;
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+button:hover:not(:disabled), .btn:hover { border-color: var(--amber); color: #fff; }
+button:focus-visible, .btn:focus-visible, a:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+button.primary { background: linear-gradient(#f0b34c, #c98a26); color: var(--ink); border-color: #f4c46c; }
+button.primary:hover:not(:disabled) { color: #000; }
+button.danger { border-color: var(--blood); }
+button.chosen { outline: 3px solid var(--amber); }
+
+.bar {
+  display: flex; align-items: center; gap: 16px;
+  padding: 14px 24px;
+  background: rgba(0, 0, 0, 0.35);
+  border-bottom: 1px solid rgba(233, 167, 59, 0.2);
+}
+.brand { font: 700 24px var(--serif); color: var(--amber); text-decoration: none; letter-spacing: 0.5px; }
+.net { font-size: 12px; color: var(--muted); border: 1px solid rgba(181, 164, 135, 0.4); padding: 2px 8px; border-radius: 999px; }
+.who { margin-left: auto; font-size: 13px; color: var(--muted); }
+main { flex: 1; width: min(1100px, 100%); margin: 0 auto; padding: 24px; }
+.foot { text-align: center; font-size: 13px; color: var(--muted); padding: 18px; }
+
+h1, h2, h3 { font-family: var(--serif); font-weight: 700; margin: 0 0 8px; }
+h1 { font-size: clamp(32px, 6vw, 54px); color: var(--parchment); line-height: 1.1; }
+h2 { font-size: 24px; color: var(--parchment); }
+h3 { font-size: 18px; color: var(--amber); }
+p { margin: 0 0 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+
+.hero { display: grid; grid-template-columns: 1.3fr 1fr; gap: 28px; align-items: center; margin: 12px 0 28px; }
+.hero p.lead { font-size: 19px; color: var(--text); max-width: 34em; }
+@media (max-width: 800px) { .hero { grid-template-columns: 1fr; } }
+
+.panel {
+  background: rgba(20, 13, 8, 0.72);
+  border: 1px solid rgba(233, 167, 59, 0.22);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.panel + .panel { margin-top: 16px; }
+.choices { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
+
+.tables { width: 100%; border-collapse: collapse; }
+.tables th, .tables td { text-align: left; padding: 8px 6px; border-bottom: 1px solid rgba(233, 167, 59, 0.12); }
+.tables th { color: var(--muted); font-weight: 600; font-size: 13px; }
+
+/* The table itself */
+.board { display: grid; grid-template-columns: minmax(320px, 1.4fr) 1fr; gap: 20px; }
+@media (max-width: 900px) { .board { grid-template-columns: 1fr; } }
+.felt {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 45%, #2f4129, var(--felt) 60%, #141c12);
+  border: 14px solid var(--wood-2);
+  box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.6), 0 20px 40px rgba(0, 0, 0, 0.5);
+}
+.felt .center {
+  position: absolute; inset: 30%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+}
+.phase { font: 700 26px var(--serif); color: var(--parchment); }
+.clock { font-size: 14px; color: var(--muted); }
+.mug {
+  position: absolute; width: 112px; margin: -48px 0 0 -56px;
+  text-align: center; font-size: 12px;
+}
+.mug .cup {
+  width: 64px; height: 64px; margin: 0 auto 4px;
+  border-radius: 12px 12px 20px 20px;
+  background: linear-gradient(#c8964e, #8a5d27);
+  border: 3px solid #5a3a17;
+  display: flex; align-items: center; justify-content: center;
+  font: 700 22px var(--serif); color: var(--ink);
+  position: relative;
+}
+.mug .cup::after { content: ""; position: absolute; right: -14px; top: 14px; width: 12px; height: 26px; border: 4px solid #5a3a17; border-left: 0; border-radius: 0 10px 10px 0; }
+.mug.me .cup { box-shadow: 0 0 0 4px var(--amber); }
+.mug.out .cup { filter: grayscale(1) brightness(0.55); }
+.mug .tag { display: inline-block; padding: 1px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.45); margin-top: 2px; }
+.mug .role-spiker { color: var(--poison); }
+.mug .role-herbalist { color: var(--herb); }
+.mug .vote { color: var(--amber); }
+
+.card {
+  background: linear-gradient(var(--parchment), #d9c79f);
+  color: var(--ink);
+  border-radius: 12px;
+  padding: 16px;
+  border: 2px solid #b39661;
+}
+.card h3 { color: var(--ink); font-size: 22px; }
+.card.spiker { border-color: var(--poison); }
+.card.herbalist { border-color: var(--herb); }
+.status { min-height: 24px; color: var(--amber); }
+.log { max-height: 220px; overflow: auto; font-size: 13px; color: var(--muted); padding-left: 18px; margin: 0; }
+.err { color: #ffb4a6; }
+.sees { font-size: 14px; }
+.sees b { color: var(--parchment); }
