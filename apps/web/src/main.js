@@ -243,8 +243,8 @@ function tableView(id, join) {
       <div><div class="felt" id="felt"></div></div>
       <div>
         <section class="panel" id="guide"></section>
-        <section class="panel" id="me"></section>
         <section class="panel" id="act"></section>
+        <section class="panel" id="me"></section>
         <details class="panel rules"><summary>How to play</summary>${RULES_HTML}</details>
         <section class="panel"><h3>What the chain sees</h3><div id="sees" class="sees"></div></section>
         <section class="panel"><h3>Table log</h3><ol class="log" id="log" reversed></ol></section>
@@ -299,7 +299,9 @@ function tableView(id, join) {
     const meIdx = seat ? seat.seatIndex() : -1;
     const alive = meIdx >= 0 && s.seats[meIdx]?.alive;
     const step = stepOf(s);
-    const news = s.log.filter((l) => /dawn|threw out|no one was|was (a|the) |win;/.test(l)).slice(-2).map(plain);
+    const end = s.log.findIndex((l) => /win; everyone reveals/.test(l));
+    const story = (end >= 0 ? s.log.slice(0, end + 1) : s.log).filter((l) => /dawn|threw out|no one was|was (a|the) |win;/.test(l));
+    const news = story.slice(s.phase >= PHASE.OVER ? -3 : -2).map(plain);
     document.getElementById("guide").innerHTML = `
       <ol class="stepper">${STEPS.map((x, k) => `<li class="${k === step ? "on" : k < step ? "done" : ""}">${x}</li>`).join("")}</ol>
       <p class="now">${esc(nowText(s, alive))}</p>
@@ -332,7 +334,7 @@ function tableView(id, join) {
     const n = s.size;
     const meIdx = seat ? seat.seatIndex() : -1;
     const left = Math.max(0, (s.deadline - height) * BLOCK_SECONDS);
-    const clock = s.phase >= PHASE.OVER ? (s.winner ? `Result: ${esc(s.winner)}` : "") :
+    const clock = s.phase >= PHASE.OVER ? (s.winner === "gnomes" ? "The Gnomes won" : s.winner === "spikers" ? "The Spiker won" : s.winner ? esc(s.winner) : "") :
       height ? (left > 0 ? `about ${left > 90 ? Math.round(left / 60) + " min" : left + " s"} left` : "time is up") : "";
     let html = `<div class="center"><div class="muted small">Table ${s.id}${s.round ? ` · round ${s.round}` : ""}</div>
       <div class="phase">${esc(PHASE_NAMES[s.phase])}</div><div class="clock">${clock}</div></div>`;
@@ -425,8 +427,9 @@ function tableView(id, join) {
       h = `<h3>${s.phase === PHASE.REVEAL ? `Mug ${s.pending} opens their ticket` : "Everyone opens their ticket"}</h3><p class="muted">A reveal proof shows which ticket slot a seat held, so its role becomes public.</p>`;
     } else if (s.phase >= PHASE.OVER) {
       const won = seat && meIdx >= 0 && seat.role() !== null && ((s.winner === "spikers") === (seat.role() === 1));
-      h = `<h3>${s.phase === PHASE.OVER ? (meIdx >= 0 ? (won ? "You won" : "You lost") : `The ${esc(s.winner)} won`) : "Cancelled"}</h3>
-        <p class="muted">${s.phase === PHASE.OVER ? `The ${s.winner === "spikers" ? "Spikers" : "Gnomes"} won. ` : `${esc(s.winner)}. `}The realm has paid out the bonds.</p>
+      const side = s.winner === "spikers" ? "The Spiker" : "The Gnomes and the Herbalist";
+      h = `<h3>${s.phase === PHASE.OVER ? (meIdx >= 0 ? (won ? "You won" : "You lost") : `${side} won`) : "Cancelled"}</h3>
+        <p class="muted">${s.phase === PHASE.OVER ? (meIdx >= 0 ? `${side} won. ` : "") : `${esc(s.winner)}. `}The realm has paid back every bond.</p>
         <div class="choices"><a class="btn" href="#/">Back to the tavern</a></div>`;
     } else {
       h = `<h3>${esc(PHASE_NAMES[s.phase])}</h3><p class="muted">${meIdx >= 0 ? "You are out of the game. You can keep watching." : "Watching."}</p>`;
