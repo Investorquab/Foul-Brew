@@ -1,0 +1,20 @@
+# /etc/caddy/Caddyfile. Caddy gets and renews the HTTPS certificates itself.
+APP_DOMAIN {
+	root * /var/www/foulbrew
+	encode zstd gzip
+	try_files {path} /index.html
+	file_server
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	@zk path /zk/*
+	header @zk Cache-Control "public, max-age=86400"
+}
+
+RELAY_DOMAIN {
+	encode gzip
+	reverse_proxy 127.0.0.1:8787
+}

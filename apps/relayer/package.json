@@ -8,6 +8,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@cosmjs/crypto": "^0.39.0",
     "@gnolang/gno-js-client": "^4.1.0",
     "@gnolang/tm2-js-client": "^4.0.0",
     "snarkjs": "^0.8.0"

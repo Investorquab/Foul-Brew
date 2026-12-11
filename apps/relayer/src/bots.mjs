@@ -209,7 +209,7 @@ export class House {
   }
 
   async #prove(c, input) {
-    const r = await snarkjs.groth16.fullProve(input, `${this.buildDir}${c}_js/${c}.wasm`, `${this.buildDir}${c}.zkey`);
+    const r = await snarkjs.groth16.fullProve(input, `${this.buildDir}${c}.wasm`, `${this.buildDir}${c}.zkey`);
     return { proof: fb.proofHex(r.proof), nul: fb.hex32(r.publicSignals[0]), out: BigInt(r.publicSignals[1]) };
   }
 }

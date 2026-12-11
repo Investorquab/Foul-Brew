@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "zk": "mkdir -p public/zk && cp ../../circuits/build/ticket_js/ticket.wasm ../../circuits/build/move_js/move.wasm ../../circuits/build/ticket.zkey ../../circuits/build/move.zkey public/zk/",
+    "zk": "mkdir -p public/zk && cp ../../zk/ticket.wasm ../../zk/move.wasm ../../zk/ticket.zkey ../../zk/move.zkey public/zk/",
     "predev": "npm run zk",
     "prebuild": "npm run zk"
   },

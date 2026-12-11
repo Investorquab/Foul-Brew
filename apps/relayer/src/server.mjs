@@ -8,7 +8,7 @@
 // It also runs the house bots, funds no-wallet burners for bot tables, and serves table reads.
 //
 // env: RPC_URL, REALM, RELAYER_KEY_FILE, BOTS_KEY_FILE, SPONSOR_KEY_FILE (json with mnemonics),
-//      DATA_DIR, PORT, ALLOW_ORIGIN, TRUST_PROXY (use x-forwarded-for for rate limits)
+//      ZK_DIR, DATA_DIR, HOST, PORT, ALLOW_ORIGIN, TRUST_PROXY (use x-forwarded-for for rate limits)
 import http from "node:http";
 import fs from "node:fs";
 import * as snarkjs from "snarkjs";
@@ -20,8 +20,9 @@ import { expectedPublics } from "./publics.mjs";
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
 const REALM = process.env.REALM ?? "gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew";
 const PORT = Number(process.env.PORT ?? 8787);
+const HOST = process.env.HOST ?? "127.0.0.1";
 const ORIGIN = process.env.ALLOW_ORIGIN ?? "*";
-const VK_DIR = process.env.VK_DIR ?? new URL("../../../circuits/build/", import.meta.url).pathname;
+const VK_DIR = process.env.ZK_DIR ?? new URL("../../../zk/", import.meta.url).pathname; // proving and verifying keys
 const MAX_BODY = 16 * 1024;
 
 const PHASE = { TICKETS: 1, NIGHT: 3, REVEAL: 5, END_REVEAL: 6 };
@@ -209,7 +210,7 @@ const server = http.createServer(async (req, res) => {
     reply(res, 500, { error: String(e.message ?? "relayer error").slice(0, 200) });
   }
 });
-server.listen(PORT, async () => log(`relayer ${await relayer.address().catch(() => "?")} on :${PORT} for ${REALM}`));
+server.listen(PORT, HOST, async () => log(`relayer ${await relayer.address().catch(() => "?")} on :${PORT} for ${REALM}`));
 
 if (house) {
   const loop = async () => {

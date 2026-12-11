@@ -1,0 +1,22 @@
+[Unit]
+Description=Foul Brew relayer, house bots and sponsor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=foulbrew
+Group=foulbrew
+WorkingDirectory=/opt/foulbrew/apps/relayer
+EnvironmentFile=/etc/foulbrew/relayer.env
+ExecStart=/usr/bin/node src/server.mjs
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/foulbrew
+ReadOnlyPaths=/etc/foulbrew
+
+[Install]
+WantedBy=multi-user.target
