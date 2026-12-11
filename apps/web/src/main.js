@@ -166,7 +166,7 @@ async function landing() {
       </div>
       <div class="panel">
         <h2>Play against the house</h2>
-        <p class="muted">You and four house bots. The bots are ours and labelled; each one only knows its own card.</p>
+        <p class="muted">You and four house bots, ours and labelled. Each bot plays only from its own card, but the server running all four could work out yours from theirs: play the house to learn, and play people for a fair game.</p>
         <div class="choices">
           <button class="primary" id="play-burner">Play with no wallet</button>
           <button id="play-adena">Play with Adena</button>
@@ -188,7 +188,7 @@ async function landing() {
         <h2>What the chain sees</h2>
         <p class="sees">Who sits where, the bonds, and the public votes. That a valid night proof arrived from <b>some</b> living seat, never which one or what kind.
         Which role sits in which ticket slot, but not which seat holds which ticket, until that seat dies and opens it.</p>
-        <p class="sees muted small">Every proof is checked on chain by the game's realm. The relayer only forwards proofs; it cannot read or change them.</p>
+        <p class="sees muted small">Every proof is checked on chain by the game's realm. The relayer forwards proofs and cannot forge or change them, but it does see which connection sent each one.</p>
       </section>
     </div>`;
   const say = (t, err) => { const el = document.getElementById("say"); el.textContent = t; el.className = err ? "status err" : "status"; };
