@@ -21,6 +21,27 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const short = (a) => (a ? `${a.slice(0, 7)}…${a.slice(-4)}` : "");
 const gnot = (u) => (u / 1e6).toFixed(2);
 
+// ---- The gnomes at the table: one portrait and name per seat ----
+const GNOMES = ["Copper", "Fern", "Bess", "Sage", "Goldtooth", "Snooze", "Patch", "Quill"];
+const gnomeName = (i) => GNOMES[i % GNOMES.length];
+const portrait = (i) => `art/gnome-0${(i % GNOMES.length) + 1}.webp`;
+const CARD_ART = { 0: "art/card-gnome.webp", 1: "art/card-spiker.webp", 2: "art/card-herbalist.webp" };
+
+// ---- Invites: a private table's code lives in its link and in this browser ----
+const inviteKey = (id) => `foulbrew/v1/invite/${id}`;
+const savedInvite = (id) => localStorage.getItem(inviteKey(id)) ?? "";
+function newInviteCode() {
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+  const b = new Uint8Array(12);
+  crypto.getRandomValues(b);
+  return [...b].map((x) => abc[x % abc.length]).join("");
+}
+async function sha256hex(text) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, "0")).join("");
+}
+const inviteLink = (id, code) => `${location.origin}${location.pathname}#/t/${id}${code ? `?invite=${code}` : ""}`;
+
 // ---- Proofs run in a worker, started on the first proof ----
 let worker = null;
 const pending = new Map();
@@ -68,11 +89,11 @@ const SEAT_NEEDS = BOND + 300_000;
 
 async function fundBurnerIfNeeded(say) {
   const bal = await wallet.balance().catch(() => 0);
-  if (bal >= 800_000) return;
+  if (bal >= SEAT_NEEDS) return;
   say("Getting testnet GNOT for your seat from the house sponsor…");
   await relayer.sponsor(await wallet.address());
   for (let i = 0; i < 40; i++) {
-    if ((await wallet.balance().catch(() => 0)) >= 500_000) return;
+    if ((await wallet.balance().catch(() => 0)) >= SEAT_NEEDS) return;
     await new Promise((r) => setTimeout(r, 2000));
   }
   throw new Error("The sponsor's GNOT has not arrived yet. Try again in a minute.");
@@ -91,33 +112,43 @@ function friendly(e) {
   return msg.length > 160 ? msg.slice(0, 157) + "…" : msg;
 }
 
+// Pick a wallet; a throwaway key gets testnet GNOT from the house if it is short.
+async function chooseWallet(kind, say) {
+  say(kind === "adena" ? "Connecting Adena…" : "Making your throwaway key…");
+  await useWallet(kind);
+  if (kind === "burner") await fundBurnerIfNeeded(say);
+  return wallet;
+}
+
 // ---- Rules, in plain words ----
 const RULES_HTML = `
   <ol class="steps">
-    <li><b>Five players, five secret cards.</b> Three Gnomes, one Herbalist, one Spiker. You see only your own card.</li>
+    <li><b>Everyone gets a secret card.</b> Most players are Gnomes. One is the Herbalist. One is the Spiker (two Spikers at 7 or 8 seats). You see only your own card.</li>
     <li><b>Night.</b> The Spiker picks one mug to spike. The Herbalist picks one mug to guard. Gnomes sleep.
       If the Spiker picks a guarded mug, nothing happens; otherwise that player is out.</li>
-    <li><b>Day.</b> Everyone left votes on who to throw out. Most votes goes out. A tie or a skip throws out nobody.
+    <li><b>Day.</b> Talk it over (on a call, in a chat, across the room), then vote on who to throw out. Most votes goes out; a tie or a skip throws out nobody.
       Whoever goes out shows their card.</li>
-    <li><b>Who wins.</b> Gnomes and the Herbalist win when the Spiker is out.
-      The Spiker wins on reaching the last two.</li>
+    <li><b>Who wins.</b> Gnomes and the Herbalist win when every Spiker is out.
+      The Spikers win once they match the number of everyone else left.</li>
   </ol>
-  <p class="small muted">Night and day repeat until one side wins. Your bond comes back at the end.</p>`;
+  <p class="small muted">Night and day repeat until one side wins. Everyone's 0.5 testnet GNOT bond comes back at the end.</p>`;
 
 // The realm's log lines, said plainly.
 function plain(line) {
   const l = line.replace(/^#\d+ /, "");
   const rules = [
-    [/^dawn: mug (\d+) was spiked$/, (m) => `Morning: mug ${m[1]} was spiked in the night and is out.`],
-    [/^dawn: a spiked mug was saved by the Herbalist$/, () => "Morning: the Spiker struck, but the Herbalist saved that mug."],
+    [/^dawn: mug (\d+) was spiked$/, (m) => `Morning: ${gnomeName(+m[1])} was spiked in the night and is out.`],
+    [/^dawn: a spiked mug was saved by the Herbalist$/, () => "Morning: the Spiker struck, but the Herbalist saved them."],
     [/^dawn: every mug is clean$/, () => "Morning: nobody was spiked."],
-    [/^the table threw out mug (\d+)$/, (m) => `The table voted mug ${m[1]} out.`],
+    [/^the table threw out mug (\d+)$/, (m) => `The table voted ${gnomeName(+m[1])} out.`],
     [/^no one was thrown out$/, () => "Tie or skip: nobody was thrown out."],
-    [/^mug (\d+) was (.+)$/, (m) => `Mug ${m[1]} turns over their card: ${m[2]}.`],
-    [/^the (gnomes|spikers) win; everyone reveals$/, (m) => `The ${m[1] === "gnomes" ? "Gnomes" : "Spiker"} won. Everyone shows their card.`],
+    [/^mug (\d+) was (.+)$/, (m) => `${gnomeName(+m[1])} turns over their card: ${m[2]}.`],
+    [/^the (gnomes|spikers) win; everyone reveals$/, (m) => `The ${m[1] === "gnomes" ? "Gnomes" : "Spikers"} won. Everyone shows their card.`],
     [/^night (\d+) falls$/, (m) => `Night ${m[1]} falls.`],
     [/^day (\d+)$/, (m) => `Day ${m[1]}: time to vote.`],
     [/^roles dealt$/, () => "The cards are dealt."],
+    [/^seat (\d+) taken$/, (m) => `${gnomeName(+m[1])} sat down.`],
+    [/^a seat was given up$/, () => "Someone left the table."],
     [/^table full; tickets open$/, () => "The table is full. Shuffling the cards."],
     [/^all tickets in; seats reveal their seeds$/, () => "Cards shuffled. Dealing."],
   ];
@@ -128,22 +159,8 @@ function plain(line) {
   return l.charAt(0).toUpperCase() + l.slice(1);
 }
 
-// What is happening now, and what (if anything) you do.
-function nowText(s, alive) {
-  switch (s.phase) {
-    case PHASE.OPEN: return "Waiting for players. The game starts when all five seats are taken.";
-    case PHASE.TICKETS:
-    case PHASE.SEEDS: return "Shuffling and dealing the cards. Nothing for you to do; this takes about a minute.";
-    case PHASE.NIGHT: return alive ? "Night: everyone acts in secret. Use your card below." : "Night: the players left act in secret.";
-    case PHASE.DAY: return alive ? "Day: vote below for the mug you think is the Spiker." : "Day: the players left are voting.";
-    case PHASE.REVEAL: return "Someone is out. Their card is being turned over.";
-    case PHASE.END: return "The game is decided. Every card is being turned over.";
-    case PHASE.OVER: return "Game over.";
-    default: return "This table was cancelled.";
-  }
-}
-
-const STEPS = ["Seats", "Deal", "Night", "Day", "Result"];
+// Where the game is, in words that match the table and the steps above it.
+const STEPS = ["Seats", "Shuffle", "Night", "Day", "Result"];
 function stepOf(s) {
   if (s.phase === PHASE.OPEN) return 0;
   if (s.phase <= PHASE.SEEDS) return 1;
@@ -152,6 +169,54 @@ function stepOf(s) {
   if (s.phase === PHASE.REVEAL) return /spiked/.test(s.log.at(-2) ?? s.log.at(-1) ?? "") ? 2 : 3;
   return 4;
 }
+function stageName(s) {
+  switch (s.phase) {
+    case PHASE.OPEN: return "Taking seats";
+    case PHASE.TICKETS:
+    case PHASE.SEEDS: return "Shuffling";
+    case PHASE.NIGHT: return `Night ${s.round}`;
+    case PHASE.DAY: return `Day ${s.round}`;
+    case PHASE.REVEAL: return "A card turns over";
+    case PHASE.END: return "Cards on the table";
+    case PHASE.OVER: return "Game over";
+    default: return "Cancelled";
+  }
+}
+// How far the current step has got: [done, of, what].
+function progressOf(s) {
+  const alive = s.seats.filter((x) => x.alive).length;
+  switch (s.phase) {
+    case PHASE.OPEN: return [s.seats.length, s.size, "seats taken"];
+    case PHASE.TICKETS: return [s.tickets.length, s.size, "anonymous tickets in"];
+    case PHASE.SEEDS: return [s.seats.filter((x) => x.seed).length, s.size, "seeds revealed"];
+    case PHASE.NIGHT: return [s.proofs, alive, "night moves in"];
+    case PHASE.DAY: return [s.seats.filter((x) => x.alive && x.vote >= 0).length, alive, "votes in"];
+    case PHASE.END: return [s.seats.filter((x) => x.revealed).length, s.size, "cards turned over"];
+    default: return null;
+  }
+}
+// One sentence: what is happening, and whether it is waiting on you.
+function nowText(s, me, seat) {
+  const alive = me >= 0 && s.seats[me]?.alive;
+  const left = s.size - s.seats.length;
+  switch (s.phase) {
+    case PHASE.OPEN:
+      return me >= 0 ? `Waiting for ${left} more ${left === 1 ? "player" : "players"}. The game starts by itself when every seat is taken.`
+        : `${left} ${left === 1 ? "seat is" : "seats are"} free. Take one to play.`;
+    case PHASE.TICKETS:
+    case PHASE.SEEDS: return "Every player's browser is shuffling the deck together. Nothing for you to do; it takes about a minute.";
+    case PHASE.NIGHT:
+      if (!alive) return "Night: the players left act in secret.";
+      return seat?.nightDone() ? "Your night move is in. Waiting for the others." : "Your move: use your card below.";
+    case PHASE.DAY:
+      if (!alive) return "Day: the players left are voting.";
+      return s.seats[me].vote >= 0 ? "Your vote is in. You can change it until everyone has voted." : "Your move: talk it over, then vote below.";
+    case PHASE.REVEAL: return `${gnomeName(s.pending)} is out and is turning over their card.`;
+    case PHASE.END: return "The game is decided. Every card is turning over.";
+    case PHASE.OVER: return "Game over.";
+    default: return "This table was cancelled.";
+  }
+}
 
 // ---- Landing ----
 async function landing() {
@@ -159,22 +224,31 @@ async function landing() {
     <section class="hero">
       <div>
         <h1>Someone at this table has spiked the ale.</h1>
-        <p class="lead">Five players sit down. One of them is secretly the Spiker, knocking out a player each night.
-        Each day the table votes someone out. Catch the Spiker before it's down to the last two.</p>
-        <p class="muted small">It runs entirely on Gno.land, with no dealer and no server that knows the cards. Zero-knowledge proofs keep every night move secret, even from the chain.
-        Five seats, a few minutes a game, and a refundable 0.5 testnet GNOT bond.</p>
+        <p class="lead">A party game for 5 to 8 friends. Everyone gets a secret card. Each night the Spiker poisons a mug; each day the table argues and votes someone out.
+        Catch the Spiker before the Spiker catches you.</p>
+        <p class="muted small">It runs on Gno.land with no dealer: the players shuffle the deck together, and zero-knowledge proofs hide every night move, even from the chain. No wallet needed to play.</p>
       </div>
-      <div class="panel">
-        <h2>Play against the house</h2>
-        <p class="muted">You and four house bots, ours and labelled. Each bot plays only from its own card, but the server running all four could work out yours from theirs: play the house to learn, and play people for a fair game.</p>
-        <div class="choices">
-          <button class="primary" id="play-burner">Play with no wallet</button>
-          <button id="play-adena">Play with Adena</button>
-        </div>
-        <p class="small muted" style="margin-top:10px">No wallet: this browser makes a throwaway key and the house sponsor funds the seat. Adena: your own wallet and testnet GNOT. You approve once, when you sit down; that approval also lets this tab sign your later moves for this game only, for four hours.</p>
-        <p class="status" id="say"></p>
+      <div class="fan" aria-hidden="true">
+        <img src="${CARD_ART[0]}" alt=""><img src="${CARD_ART[2]}" alt=""><img src="${CARD_ART[1]}" alt="">
       </div>
     </section>
+    <div class="portraits" aria-hidden="true">${GNOMES.map((n, i) => `<figure><img src="${portrait(i)}" alt=""><figcaption>${n}</figcaption></figure>`).join("")}</div>
+    <div class="grid2 play">
+      <section class="panel feature">
+        <h2>Host a game for friends</h2>
+        <p>Open a private table, send the link to your group, and play over a call or across the room. Friends join from the link, with no wallet and nothing to install.</p>
+        <div class="choices"><a class="btn primary" href="#/host">Host a game</a></div>
+      </section>
+      <section class="panel">
+        <h2>Quick game against the house</h2>
+        <p class="muted">You and four house bots, to learn the game in about five minutes. The bots are ours: each plays only from its own card, but the server running them could work out yours.</p>
+        <div class="choices">
+          <button id="play-burner">Play with no wallet</button>
+          <button id="play-adena">Play with Adena</button>
+        </div>
+        <p class="status" id="say"></p>
+      </section>
+    </div>
     <section class="panel howto">
       <h2>How to play</h2>
       ${RULES_HTML}
@@ -187,16 +261,14 @@ async function landing() {
       <section class="panel">
         <h2>What the chain sees</h2>
         <p class="sees">Who sits where, the bonds, and the public votes. That a valid night proof arrived from <b>some</b> living seat, never which one or what kind.
-        Which role sits in which ticket slot, but not which seat holds which ticket, until that seat dies and opens it.</p>
+        Which role sits in which ticket slot, but not which seat holds which ticket, until that seat is out and turns over its card.</p>
         <p class="sees muted small">Every proof is checked on chain by the game's realm. The relayer forwards proofs and cannot forge or change them, but it does see which connection sent each one.</p>
       </section>
     </div>`;
   const say = (t, err) => { const el = document.getElementById("say"); el.textContent = t; el.className = err ? "status err" : "status"; };
   const play = async (kind) => {
     try {
-      say(kind === "adena" ? "Connecting Adena…" : "Making your throwaway key…");
-      await useWallet(kind);
-      if (kind === "burner") await fundBurnerIfNeeded(say);
+      await chooseWallet(kind, say);
       // Already seated at a game that is still running? Go back to it rather than take a new seat.
       const mine = await myOpenTable(await wallet.address()).catch(() => null);
       if (mine !== null) {
@@ -207,7 +279,7 @@ async function landing() {
       const { table } = await relayer.house();
       location.hash = `#/t/${table}?join=1`;
     } catch (e) {
-      say(e.message, true);
+      say(friendly(e), true);
     }
   };
   document.getElementById("play-burner").onclick = () => play("burner");
@@ -217,15 +289,62 @@ async function landing() {
 
   try {
     const { tables } = await relayer.tables();
-    document.getElementById("tables").innerHTML = tables.length ? `
+    const shown = tables.filter((t) => !t.invite);
+    document.getElementById("tables").innerHTML = shown.length ? `
       <table class="tables"><thead><tr><th>Table</th><th>Seats</th><th>Phase</th><th></th></tr></thead><tbody>
-      ${tables.map((t) => `<tr><td>#${t.id}${t.house ? ' <span class="muted small">house</span>' : ""}</td><td>${t.seated}/${t.size}</td>
+      ${shown.map((t) => `<tr><td>#${t.id}${t.house ? ' <span class="muted small">house</span>' : ""}</td><td>${t.seated}/${t.size}</td>
         <td>${esc(PHASE_NAMES[t.phase])}${t.winner ? ` <span class="muted small">(${esc(t.winner)})</span>` : ""}</td>
         <td><a href="#/t/${t.id}">${t.phase === PHASE.OPEN ? "Look" : "Watch"}</a>${t.phase >= PHASE.NIGHT && t.phase <= PHASE.OVER ? ` · <a href="#/verify/${t.id}">Verify</a>` : ""}</td></tr>`).join("")}
-      </tbody></table>` : `<p class="muted">No tables yet.</p>`;
+      </tbody></table><p class="small muted">Private tables are not listed; they are reached by their link.</p>` : `<p class="muted">No open tables right now.</p>`;
   } catch (e) {
     document.getElementById("tables").innerHTML = `<p class="err">Could not read tables: ${esc(e.message)}</p>`;
   }
+}
+
+// ---- Hosting a table for friends ----
+function hostView() {
+  let size = 5;
+  app.innerHTML = `
+    <p><a href="#/">Back to the tavern</a></p>
+    <section class="panel host">
+      <h2>Host a game for friends</h2>
+      <p>The house opens a private table for you. You sit down first, then send the link to your friends. The game starts by itself once every seat is taken.</p>
+      <h3>How many players?</h3>
+      <div class="choices" id="sizes">${[5, 6, 7, 8].map((n) => `<button data-n="${n}">${n}</button>`).join("")}</div>
+      <p class="small muted" id="size-note"></p>
+      <h3>How do you want to play?</h3>
+      <div class="choices">
+        <button class="primary" id="host-burner">No wallet</button>
+        <button id="host-adena">With Adena</button>
+      </div>
+      <p class="small muted">No wallet: this browser makes a throwaway key and the house gives it testnet GNOT for the bond. Adena: your own wallet; you approve once at the table.</p>
+      <p class="small muted">Short of players? Once you are seated you can fill the empty seats with house bots.</p>
+      <p class="status" id="say"></p>
+    </section>`;
+  const say = (t, err) => { const el = document.getElementById("say"); el.textContent = t; el.className = err ? "status err" : "status"; };
+  const drawSizes = () => {
+    document.querySelectorAll("#sizes button").forEach((b) => b.classList.toggle("chosen", Number(b.dataset.n) === size));
+    const spikers = size >= 7 ? "two Spikers" : "one Spiker";
+    document.getElementById("size-note").textContent = `${size} players: ${size - (size >= 7 ? 3 : 2)} Gnomes, one Herbalist and ${spikers}.`;
+  };
+  document.querySelectorAll("#sizes button").forEach((b) => (b.onclick = () => { size = Number(b.dataset.n); drawSizes(); }));
+  drawSizes();
+  const go = async (kind) => {
+    try {
+      await chooseWallet(kind, say);
+      const mine = await myOpenTable(await wallet.address()).catch(() => null);
+      if (mine !== null) throw new Error(`You are already playing at table ${mine}. Finish that game first.`);
+      const code = newInviteCode();
+      say("Opening your table…");
+      const { table } = await relayer.host(size, await sha256hex(code));
+      localStorage.setItem(inviteKey(table), code);
+      location.hash = `#/t/${table}?invite=${code}&join=1`;
+    } catch (e) {
+      say(friendly(e), true);
+    }
+  };
+  document.getElementById("host-burner").onclick = () => go("burner");
+  document.getElementById("host-adena").onclick = () => go("adena");
 }
 
 // ---- A table ----
@@ -235,7 +354,8 @@ const ROLE_TEXT = {
   2: ["Herbalist", "You are on the Gnomes' side. Each night, guard one mug (yours counts). If the Spiker picks it, that player survives. You win when the Spiker is out."],
 };
 
-function tableView(id, join) {
+function tableView(id, { join = false, invite = "" } = {}) {
+  if (invite) localStorage.setItem(inviteKey(id), invite);
   let seat = null;
   let state = null;
   let height = 0;
@@ -304,14 +424,15 @@ function tableView(id, join) {
   function renderGuide() {
     const s = state;
     const meIdx = seat ? seat.seatIndex() : -1;
-    const alive = meIdx >= 0 && s.seats[meIdx]?.alive;
     const step = stepOf(s);
+    const prog = progressOf(s);
     const end = s.log.findIndex((l) => /win; everyone reveals/.test(l));
     const story = (end >= 0 ? s.log.slice(0, end + 1) : s.log).filter((l) => /dawn|threw out|no one was|was (a|the) |win;/.test(l));
     const news = story.slice(s.phase >= PHASE.OVER ? -3 : -2).map(plain);
     document.getElementById("guide").innerHTML = `
       <ol class="stepper">${STEPS.map((x, k) => `<li class="${k === step ? "on" : k < step ? "done" : ""}">${x}</li>`).join("")}</ol>
-      <p class="now">${esc(nowText(s, alive))}</p>
+      <p class="now">${esc(nowText(s, meIdx, seat))}</p>
+      ${prog ? `<div class="progress" role="progressbar" aria-valuenow="${prog[0]}" aria-valuemax="${prog[1]}"><i style="width:${Math.round((100 * prog[0]) / Math.max(1, prog[1]))}%"></i></div><p class="small muted">${prog[0]} of ${prog[1]} ${prog[2]}</p>` : ""}
       ${news.length ? `<ul class="news">${news.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
   }
 
@@ -324,7 +445,7 @@ function tableView(id, join) {
       throw new Error(`You need at least ${(SEAT_NEEDS / 1e6).toFixed(1)} testnet GNOT to sit (the 0.5 bond comes back at the end); this wallet has ${(bal / 1e6).toFixed(2)}.`);
     }
     await ensureSeat();
-    await seat.sit();
+    await seat.sit(savedInvite(id));
   }
 
   function render() {
@@ -344,21 +465,21 @@ function tableView(id, join) {
     const clock = s.phase >= PHASE.OVER ? (s.winner === "gnomes" ? "The Gnomes won" : s.winner === "spikers" ? "The Spiker won" : s.winner ? esc(s.winner) : "") :
       height ? (left > 0 ? `about ${left > 90 ? Math.round(left / 60) + " min" : left + " s"} left` : "time is up") : "";
     let html = `<div class="center"><div class="muted small">Table ${s.id}${s.round ? ` · round ${s.round}` : ""}</div>
-      <div class="phase">${esc(PHASE_NAMES[s.phase])}</div><div class="clock">${clock}</div></div>`;
+      <div class="phase">${esc(stageName(s))}</div><div class="clock">${clock}</div></div>`;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 2 * Math.PI - Math.PI / 2;
       const x = 50 + 40 * Math.cos(a), y = 50 + 40 * Math.sin(a);
       const st = s.seats[i];
       if (!st) {
-        html += `<div class="mug" style="left:${x}%;top:${y}%"><div class="cup" style="opacity:.35">${i}</div><span class="tag muted">empty</span></div>`;
+        html += `<div class="mug empty" style="left:${x}%;top:${y}%"><div class="cup"><img src="${portrait(i)}" alt=""></div><div class="muted">${gnomeName(i)}</div><span class="tag muted">empty seat</span></div>`;
         continue;
       }
       const bot = health?.bots?.includes(st.addr);
       const role = st.revealed ? ROLE_NAMES[s.roles[st.slot]] : "";
-      const vote = s.phase === PHASE.DAY && st.vote >= 0 ? (st.vote === SKIP ? "skip" : `votes ${st.vote}`) : "";
+      const vote = s.phase === PHASE.DAY && st.vote >= 0 ? (st.vote === SKIP ? "votes skip" : `votes ${gnomeName(st.vote)}`) : "";
       html += `<div class="mug ${i === meIdx ? "me" : ""} ${st.alive ? "" : "out"}" style="left:${x}%;top:${y}%">
-        <div class="cup" aria-label="Mug ${i}">${i}</div>
-        <div>${i === meIdx ? "<b>you</b>" : bot ? "house bot" : esc(short(st.addr))}</div>
+        <div class="cup" aria-label="${gnomeName(i)}, seat ${i}"><img src="${portrait(i)}" alt=""></div>
+        <div><b>${gnomeName(i)}</b> <span class="muted">${i === meIdx ? "(you)" : bot ? "(house)" : ""}</span></div>
         ${st.alive ? "" : `<span class="tag">out</span>`}
         ${role ? `<span class="tag role-${role.toLowerCase()}">${role}</span>` : ""}
         ${vote ? `<div class="vote">${vote}</div>` : ""}</div>`;
@@ -374,11 +495,11 @@ function tableView(id, join) {
     let card = "";
     if (meIdx >= 0 && r !== null && r !== undefined) {
       const [name, goal] = ROLE_TEXT[r];
-      card = `<div class="card ${name.toLowerCase()}"><div class="small">Your card, known only to this browser</div><h3>${name}</h3><p>${goal}</p></div>`;
+      card = `<div class="card ${name.toLowerCase()}"><img class="art" src="${CARD_ART[r]}" alt=""><div><div class="small">Your secret card, known only to this browser</div><h3>${name}</h3><p>${goal}</p></div></div>`;
     } else if (meIdx >= 0 && seat && !seat.hasSecrets() && state.phase > PHASE.OPEN) {
-      card = `<p class="muted">You hold mug ${meIdx}, but your card's secrets are not in this browser.</p>`;
+      card = `<p class="muted">You are ${gnomeName(meIdx)}, but your card's secrets are not in this browser.</p>`;
     } else if (meIdx >= 0) {
-      card = `<p class="muted">You hold mug ${meIdx}. Your card arrives when every seed is in.</p>`;
+      card = `<div class="you"><img src="${portrait(meIdx)}" alt=""><p>You are <b>${gnomeName(meIdx)}</b>. Your secret card arrives once the table is full and shuffled.</p></div>`;
     } else {
       card = `<p class="muted">You are watching this table.</p>`;
     }
@@ -398,16 +519,30 @@ function tableView(id, join) {
     const lost = seat && meIdx >= 0 && !seat.hasSecrets() && s.phase > PHASE.OPEN && s.phase < PHASE.OVER;
     if (lost) {
       h = `<h3>Your card is not in this browser</h3>
-        <p>You sit at mug ${meIdx}, but the secrets behind your card were made in another browser (or this one's site data was cleared). Without them you cannot move.</p>
+        <p>You are ${gnomeName(meIdx)}, but the secrets behind your card were made in another browser (or this one's site data was cleared). Without them you cannot move.</p>
         <p class="muted">Open the game in the browser you sat down with, or load the backup file you saved with "Back up this table's secrets".</p>
         <div class="choices"><label class="btn primary">Load backup<input type="file" id="import" accept="application/json,.json" hidden></label></div>`;
     } else if (s.phase === PHASE.OPEN && meIdx < 0) {
       const full = s.seats.length >= s.size;
-      h = `<h3>Take a seat</h3><p class="muted">Bond: 0.5 testnet GNOT, returned when the game ends if you play it out.</p>
-        <div class="choices">${wallet ? `<button class="primary" id="sit" ${full || busy ? "disabled" : ""}>Sit down</button>` :
-        `<button class="primary" id="w-burner">Play with no wallet</button><button id="w-adena">Play with Adena</button>`}</div>`;
+      if (s.invite && !savedInvite(id)) {
+        h = `<h3>A private table</h3><p class="muted">This table is for invited players. Ask the host for the link.</p>`;
+      } else {
+        h = `<h3>${s.invite ? "You're invited" : "Take a seat"}</h3>
+          <p>${s.seats.length} of ${s.size} seats taken. You put down a 0.5 testnet GNOT bond to sit, and get it back when the game ends.</p>
+          <div class="choices">${wallet ? `<button class="primary" id="sit" ${full || busy ? "disabled" : ""}>Sit down</button>` :
+          `<button class="primary" id="w-burner" ${full || busy ? "disabled" : ""}>Sit down, no wallet</button><button id="w-adena" ${full || busy ? "disabled" : ""}>Sit down with Adena</button>`}</div>
+          ${wallet ? "" : `<p class="small muted">No wallet: this browser makes a throwaway key and the house gives it testnet GNOT for the bond.</p>`}`;
+      }
     } else if (s.phase === PHASE.OPEN) {
-      h = `<h3>Waiting for the table to fill</h3><p class="muted">${s.seats.length} of ${s.size} seats taken.</p>`;
+      const empty = s.size - s.seats.length;
+      const code = savedInvite(id);
+      const link = inviteLink(id, s.invite ? code : "");
+      const bots = health?.bots?.length ?? 0;
+      h = `<h3>Invite your friends</h3>
+        <p>Send them this link. They open it, pick a way to play and sit down; the game starts when all ${s.size} seats are taken.</p>
+        <div class="share"><input id="link" readonly value="${esc(link)}"><button id="copy">Copy link</button></div>
+        ${bots && empty <= bots ? `<p class="small muted" style="margin-top:14px">Short of players? The house can take the ${empty} empty ${empty === 1 ? "seat" : "seats"}. Its bots play only from their own cards, but the house could work out yours from theirs, so this is best for friendly games.</p>
+        <div class="choices"><button id="fill" ${busy ? "disabled" : ""}>Fill ${empty} ${empty === 1 ? "seat" : "seats"} with house bots</button></div>` : ""}`;
     } else if (s.phase === PHASE.TICKETS || s.phase === PHASE.SEEDS) {
       h = `<h3>The deal</h3><p class="muted">${s.phase === PHASE.TICKETS
         ? `Anonymous tickets: ${s.tickets.length} of ${s.size}. Yours is made in this browser and sent through the relayer.`
@@ -415,23 +550,24 @@ function tableView(id, join) {
     } else if (s.phase === PHASE.NIGHT && alive) {
       const r = seat.role();
       if (seat.nightDone()) {
-        h = `<h3>Night ${s.round}</h3><p>Your proof is in. Waiting for the others: ${s.proofs} of ${s.seats.filter((x) => x.alive).length}.</p>`;
+        h = `<h3>Night ${s.round}</h3><p>Your move is in. Waiting for the others: ${s.proofs} of ${s.seats.filter((x) => x.alive).length}.</p>`;
       } else if (r === 0) {
         h = `<h3>Night ${s.round}</h3><p class="muted">Gnomes have no night move: you sleep. Your browser still sends a sleep proof that looks exactly like the Spiker's and the Herbalist's, so nobody can tell who did what.</p>
           <div class="choices"><button class="primary" id="sleep" ${busy ? "disabled" : ""}>Sleep</button></div>`;
       } else {
         const verb = r === 1 ? "Spike" : "Guard";
+        const who = (k) => `${gnomeName(k)}${k === meIdx ? " (you)" : ""}`;
         const targets = r === 2 ? [meIdx, ...others] : others;
         h = `<h3>Night ${s.round}: ${r === 1 ? "whose ale do you spike?" : "whose mug do you guard?"}</h3>
-          <div class="choices">${targets.map((k) => `<button data-t="${k}" class="${chosen === k ? "chosen" : ""}">${verb} mug ${k}${k === meIdx ? " (you)" : ""}</button>`).join("")}</div>
+          <div class="choices">${targets.map((k) => `<button data-t="${k}" class="pick ${chosen === k ? "chosen" : ""}"><img src="${portrait(k)}" alt="">${verb} ${who(k)}</button>`).join("")}</div>
           <div class="choices"><button class="primary" id="night-go" ${chosen === null || busy ? "disabled" : ""}>Send</button></div>`;
       }
     } else if (s.phase === PHASE.DAY && alive) {
       const mine = s.seats[meIdx].vote;
-      h = `<h3>Day ${s.round}: who goes out?</h3><p class="muted">The mug with the most votes goes out. A tie or a skip sends nobody out.${mine >= 0 ? ` Your vote: ${mine === SKIP ? "skip" : "mug " + mine}. You can change it.` : ""}</p>
-        <div class="choices">${others.map((k) => `<button data-v="${k}" ${busy ? "disabled" : ""}>Mug ${k}</button>`).join("")}<button data-v="${SKIP}" ${busy ? "disabled" : ""}>Skip</button></div>`;
+      h = `<h3>Day ${s.round}: who is the Spiker?</h3><p class="muted">Talk it over, then vote. Most votes goes out; a tie or a skip sends nobody out.${mine >= 0 ? ` Your vote: ${mine === SKIP ? "skip" : gnomeName(mine)}. You can change it.` : ""}</p>
+        <div class="choices">${others.map((k) => `<button data-v="${k}" class="pick ${mine === k ? "chosen" : ""}" ${busy ? "disabled" : ""}><img src="${portrait(k)}" alt="">${gnomeName(k)}</button>`).join("")}<button data-v="${SKIP}" class="${mine === SKIP ? "chosen" : ""}" ${busy ? "disabled" : ""}>Skip</button></div>`;
     } else if (s.phase === PHASE.REVEAL || s.phase === PHASE.END) {
-      h = `<h3>${s.phase === PHASE.REVEAL ? `Mug ${s.pending} opens their ticket` : "Everyone opens their ticket"}</h3><p class="muted">A reveal proof shows which ticket slot a seat held, so its role becomes public.</p>`;
+      h = `<h3>${s.phase === PHASE.REVEAL ? `${gnomeName(s.pending)} turns over their card` : "Everyone turns over their card"}</h3><p class="muted">A reveal proof shows which ticket a seat held, so its card becomes public. This takes a few seconds.</p>`;
     } else if (s.phase >= PHASE.OVER) {
       const won = seat && meIdx >= 0 && seat.role() !== null && ((s.winner === "spikers") === (seat.role() === 1));
       const side = s.winner === "spikers" ? "The Spiker" : "The Gnomes and the Herbalist";
@@ -449,8 +585,17 @@ function tableView(id, join) {
     el.innerHTML = h;
 
     const on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = f));
-    on("#w-burner", () => run("Joining", async () => { await useWallet("burner"); await fundBurnerIfNeeded((t) => note("info", t)); await ensureSeat(); renderAct(); }));
-    on("#w-adena", () => run("Joining", async () => { await useWallet("adena"); await ensureSeat(); renderAct(); }));
+    on("#w-burner", () => run("Taking a seat", async () => { await chooseWallet("burner", (t) => note("info", t)); await takeSeat(); }));
+    on("#w-adena", () => run("Taking a seat", async () => { await chooseWallet("adena", (t) => note("info", t)); await takeSeat(); }));
+    on("#copy", async () => {
+      const input = el.querySelector("#link");
+      try { await navigator.clipboard.writeText(input.value); } catch { input.select(); document.execCommand("copy"); }
+      note("info", "Link copied. Send it to your friends.");
+    });
+    on("#fill", () => run("Bringing in the house", async () => {
+      const { seated } = await relayer.fill(id, savedInvite(id));
+      note("info", `${seated} house ${seated === 1 ? "bot sat" : "bots sat"} down. The game is starting.`);
+    }));
     on("#sit", () => run("Taking a seat", takeSeat));
     on("#sleep", () => run("Night", () => seat.night(null)));
     on("[data-t]", (e) => { chosen = Number(e.currentTarget.dataset.t); renderAct(); });
@@ -483,17 +628,18 @@ function tableView(id, join) {
     document.getElementById("sees").innerHTML = t;
   }
 
+  // Draw the table straight away; the wallet (which needs the chain) loads alongside.
+  tick();
   (async () => {
     const kind = localStorage.getItem("foulbrew/v1/wallet");
     if (!wallet && kind === "burner") await useWallet("burner").catch(() => {});
-    if (wallet) await ensureSeat();
-    if (join && seat) {
-      const s = await relayer.table(id);
-      seat.state = s;
-      if (s.phase === PHASE.OPEN && seat.seatIndex() < 0) await run("Taking a seat", takeSeat);
-    }
-    tick();
-  })();
+    if (stopped || !wallet) return;
+    await ensureSeat();
+    const s = state ?? await relayer.table(id);
+    seat.state = s;
+    if (state) render();
+    if (join && s.phase === PHASE.OPEN && seat.seatIndex() < 0) await run("Taking a seat", takeSeat);
+  })().catch((e) => note("error", friendly(e)));
   return { stop: () => (stopped = true) };
 }
 
@@ -525,9 +671,11 @@ async function verifyView(id) {
 async function route() {
   view?.stop();
   view = null;
-  const m = /^#\/t\/(\d+)(\?join=1)?/.exec(location.hash);
+  const m = /^#\/t\/(\d+)(?:\?(.*))?$/.exec(location.hash);
   const v = /^#\/verify\/(\d+)/.exec(location.hash);
-  if (m) view = tableView(Number(m[1]), Boolean(m[2]));
+  const q = new URLSearchParams(m?.[2] ?? "");
+  if (m) view = tableView(Number(m[1]), { join: q.get("join") === "1", invite: q.get("invite") ?? "" });
+  else if (location.hash === "#/host") hostView();
   else if (v) await verifyView(Number(v[1]));
   else await landing();
 }

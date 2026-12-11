@@ -43,6 +43,8 @@ export class Relayer {
   table(id) { return this.#req("GET", `/v1/table/${id}`); }
   house() { return this.#req("POST", "/v1/house", {}); }
   sponsor(address) { return this.#req("POST", "/v1/sponsor", { address }); }
+  host(size, inviteHash) { return this.#req("POST", "/v1/host", { size, inviteHash }); }
+  fill(table, invite) { return this.#req("POST", "/v1/house/fill", { table, invite }); }
   proof(kind, body) { return this.#req("POST", `/v1/${kind}`, body); }
 }
 
@@ -83,7 +85,7 @@ export class Seat {
   }
 
   // Take a seat with the bond. Makes the secrets first and keeps them before sending.
-  async sit() {
+  async sit(invite = "") {
     await this.me();
     if (!this.secrets) {
       const idSecret = fb.randomSecret(), ticketSecret = fb.randomSecret(), seed = randHex(32);
@@ -93,7 +95,7 @@ export class Seat {
     }
     const seedCommit = await sha256hex(this.secrets.seed);
     this.onEvent("sending", "Taking a seat");
-    await this.signer.call("Sit", [this.table, this.secrets.idCommit, seedCommit, ""], { send: BOND, gas: 7_500_000 });
+    await this.signer.call("Sit", [this.table, this.secrets.idCommit, seedCommit, invite], { send: BOND, gas: 7_500_000 });
     this.onEvent("sent", "Seated");
   }
 
