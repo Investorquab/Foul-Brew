@@ -11,6 +11,9 @@ export const PHASE_NAMES = ["Open", "Tickets", "Seeds", "Night", "Day", "Reveal"
 export const ROLE_NAMES = ["Gnome", "Spiker", "Herbalist"];
 export const SKIP = 15;
 export const BOND = 500_000;
+// A session key pays fees only (coins always go through the wallet itself), so its daily limit
+// stays below one bond: a stolen session key cannot take a seat.
+export const SESSION_CAP = 400_000;
 
 const h10 = (x) => BigInt(x).toString(16).padStart(20, "0");
 const big = (h) => BigInt("0x" + h);

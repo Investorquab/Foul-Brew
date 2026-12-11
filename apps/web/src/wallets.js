@@ -2,6 +2,7 @@
 // the player's Adena wallet. Both expose { kind, address(), call(func, args, { send, gas }) }.
 import { Bip39, Random } from "@cosmjs/crypto";
 import { Sender, connect, newSessionKey, sessionKeyFrom, SESSION_SPEND_PERIOD } from "../../relayer/src/chain.mjs";
+import { SESSION_CAP } from "./core.mjs";
 
 const BURNER_KEY = "foulbrew/v1/burner";
 
@@ -38,7 +39,6 @@ export function hasAdena() {
 // daily coin cap. Later moves (seed, vote, closing a phase) are signed by that key with no popup.
 // If the wallet cannot create sessions, or the session has expired, each move is one approval.
 const SESSION_HOURS = 4;
-const SESSION_CAP = 2_000_000; // ugnot a day, fees and storage deposits included
 const SESSION_ERR = /session|spend limit/i;
 
 const sessionSlot = (addr) => `foulbrew/v1/session/${addr}`;
