@@ -94,3 +94,46 @@ export function moveInput({ tableId, round, mode, roles, seats, tickets, idSecre
     seat: String(seat), slot: String(slot), act: String(act), choice: String(choice),
   };
 }
+
+// ---- The deal, identical to gno/p/foulbrew/hiddenrole (Seed, Deal, Counts) ----
+import { createHash } from "node:crypto";
+const sha256 = (buf) => new Uint8Array(createHash("sha256").update(buf).digest());
+const u64be = (x) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(x)); return b; };
+const cat = (...xs) => { const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of xs) { out.set(x, o); o += x.length; } return out; };
+export const bytes10 = (x) => { const h = BigInt(x).toString(16).padStart(20, "0"); return Uint8Array.from(h.match(/../g).map((c) => parseInt(c, 16))); };
+export const fromHex = (h) => Uint8Array.from((h.match(/../g) || []).map((c) => parseInt(c, 16)));
+export const toHex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+
+export function counts(n) {
+  if (n === 5 || n === 6) return [1, 1];
+  if (n === 7 || n === 8) return [2, 1];
+  throw new Error("tables have 5 to 8 seats");
+}
+
+// seeds: revealed seed secrets (Uint8Array) in seat order; tickets: 80-bit commits in slot order.
+export function dealSeed(tableId, seeds, tickets) {
+  return sha256(cat(new TextEncoder().encode("foulbrew/deal/v1"), u64be(tableId),
+    ...seeds.map((s) => sha256(s)), ...tickets.map(bytes10)));
+}
+
+export function deal(n, seed) {
+  const [sp, hb] = counts(n);
+  const roles = Array(n).fill(0);
+  for (let i = 0; i < sp; i++) roles[i] = ROLE.SPIKER;
+  for (let i = sp; i < sp + hb; i++) roles[i] = ROLE.HERBALIST;
+  const MAX = (1n << 64n) - 1n;
+  let ctr = 0n;
+  const below = (m) => {
+    const limit = MAX - (MAX % m);
+    for (;;) {
+      const h = sha256(cat(seed, u64be(ctr++)));
+      const v = new DataView(h.buffer).getBigUint64(0);
+      if (v < limit) return Number(v % m);
+    }
+  };
+  for (let i = n - 1; i > 0; i--) {
+    const j = below(BigInt(i + 1));
+    [roles[i], roles[j]] = [roles[j], roles[i]];
+  }
+  return roles;
+}

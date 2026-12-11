@@ -71,3 +71,25 @@ func TestCtxLayout(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}
 }
+
+// Same vectors as circuits/test/deal.test.mjs: the browser and the realm deal identically.
+func TestDealMatchesTheJSLibrary(t *testing.T) {
+	v := func(x byte) []byte { b := make([]byte, 10); b[9] = x; return b }
+	seed := Seed(7, [][]byte{{0x01}, {0x02, 0x02}}, [][]byte{v(1), v(2), v(3)})
+	if hex.EncodeToString(seed) != "695dd32591b06a3253cb7b206730181f05cdcb30b7221158cb16fbd3572162ac" {
+		t.Fatalf("seed %x", seed)
+	}
+	str := func(r []uint8) string {
+		s := ""
+		for _, x := range r {
+			s += string(rune('0' + x))
+		}
+		return s
+	}
+	if got := str(Deal(8, seed)); got != "01000012" {
+		t.Fatalf("deal8 %s", got)
+	}
+	if got := str(Deal(5, seed)); got != "10200" {
+		t.Fatalf("deal5 %s", got)
+	}
+}
