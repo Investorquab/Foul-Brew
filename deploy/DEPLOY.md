@@ -27,7 +27,7 @@ sudo apt-get install -y nodejs git caddy   # Caddy: see caddyserver.com/docs/ins
 sudo useradd --system --home /opt/foulbrew --shell /usr/sbin/nologin foulbrew
 sudo git clone https://github.com/Investorquab/foul-brew /opt/foulbrew
 cd /opt/foulbrew
-(cd zk && sha256sum -c SHA256SUMS)   # the proving files match the deployed realm
+sha256sum -c zk/SHA256SUMS   # the proving files match the deployed realm (run from the repo root)
 (cd circuits && sudo npm ci --omit=dev) && (cd apps/relayer && sudo npm ci --omit=dev)
 sudo chown -R foulbrew:foulbrew /opt/foulbrew
 
@@ -53,8 +53,11 @@ sudo -u foulbrew env VITE_RELAYER_URL=https://RELAY_DOMAIN npm run build
 sudo install -d /var/www/foulbrew && sudo cp -r dist/. /var/www/foulbrew/
 
 # 6. HTTPS
+# On a server with no other sites:
 sudo cp deploy/Caddyfile.example /etc/caddy/Caddyfile   # then set APP_DOMAIN and RELAY_DOMAIN
-sudo systemctl reload caddy
+# If Caddy already serves other sites, do not overwrite its Caddyfile. Put the two blocks in their
+# own file that the main Caddyfile imports, for example /etc/caddy/conf.d/foulbrew.caddy.
+sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy
 ```
 
 ## Updating
