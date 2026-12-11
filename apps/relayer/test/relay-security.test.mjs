@@ -57,3 +57,12 @@ test("a signal at or above the field order is refused before any send", async ()
   await assert.rejects(() => c.relay("ticket", b), /out of range/);
   assert.equal(c.sends(), 0);
 });
+
+test("a client cannot pick its own rate-limit address through X-Forwarded-For", async () => {
+  const { clientIp } = await import("../src/relay.mjs");
+  const req = (xff) => ({ headers: xff ? { "x-forwarded-for": xff } : {}, socket: { remoteAddress: "127.0.0.1" } });
+  assert.equal(clientIp(req("6.6.6.6, 203.0.113.7"), true), "203.0.113.7");
+  assert.equal(clientIp(req("203.0.113.7"), true), "203.0.113.7");
+  assert.equal(clientIp(req(""), true), "127.0.0.1");
+  assert.equal(clientIp(req("6.6.6.6"), false), "127.0.0.1");
+});

@@ -76,3 +76,13 @@ export function makeRelay({ readTable, isUsed, verify, send, log = () => {} }) {
     }
   };
 }
+
+// The address rate limits count. Behind a proxy (TRUST_PROXY), the last X-Forwarded-For entry is
+// the one our own proxy added; earlier entries come from the client and can say anything.
+export function clientIp(req, trustProxy) {
+  if (trustProxy) {
+    const xs = String(req.headers["x-forwarded-for"] ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+    if (xs.length) return xs[xs.length - 1];
+  }
+  return req.socket.remoteAddress;
+}

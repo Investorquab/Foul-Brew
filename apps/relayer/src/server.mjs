@@ -15,7 +15,7 @@ import * as snarkjs from "snarkjs";
 import * as fb from "../../../circuits/lib/foulbrew.mjs";
 import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.mjs";
 import { House } from "./bots.mjs";
-import { makeRelay, Refused } from "./relay.mjs";
+import { makeRelay, Refused, clientIp } from "./relay.mjs";
 import { makeCache } from "./cache.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
@@ -152,7 +152,7 @@ async function route(req, ip) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") return reply(res, 204, {});
-  const ip = (process.env.TRUST_PROXY && String(req.headers["x-forwarded-for"] ?? "").split(",")[0].trim()) || req.socket.remoteAddress;
+  const ip = clientIp(req, Boolean(process.env.TRUST_PROXY));
   try {
     const out = await route(req, ip);
     if (out === null) return reply(res, 404, { error: "not found" });
