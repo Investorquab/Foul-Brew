@@ -11,6 +11,7 @@
 //      ZK_DIR, DATA_DIR, HOST, PORT, ALLOW_ORIGIN, TRUST_PROXY (use x-forwarded-for for rate limits)
 import http from "node:http";
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import * as snarkjs from "snarkjs";
 import * as fb from "../../../circuits/lib/foulbrew.mjs";
 import { Sender, connect, readTable, tableCount, qeval, height } from "./chain.mjs";
@@ -109,8 +110,8 @@ async function route(req, ip) {
       const n = await knownTables();
       const ids = [...Array(Math.min(n, 20)).keys()].map((i) => n - i);
       const tables = await Promise.all(ids.map((id) => readTable(provider, REALM, id, { logTail: 0 }).catch(() => null)));
-      return { count: n, tables: tables.filter(Boolean).map(({ id, size, slow, invite, phase, seats, winner }) =>
-        ({ id, size, slow, invite, phase, seated: seats.length, players: seats.map((x) => x.addr), house: house ? seats.some((x) => house.botAddrs.includes(x.addr)) : false, winner })) };
+      return { count: n, tables: tables.filter(Boolean).map(({ id, size, slow, invite, phase, creator, seats, winner }) =>
+        ({ id, size, slow, invite, phase, creator, seated: seats.length, players: seats.map((x) => x.addr), house: house ? seats.some((x) => house.botAddrs.includes(x.addr)) : false, winner })) };
     });
   }
   let m = /^\/v1\/table\/(\d{1,12})$/.exec(path);
@@ -135,6 +136,33 @@ async function route(req, ip) {
       if (w.length) return { table: w[0] };
       if (!limit(ip, "house", 4, 3600 * 1000)) throw new Refused("too many new tables from here; try again later");
       return { table: await house.open() };
+    }
+  }
+  if (req.method === "POST" && path === "/v1/host") {
+    if (!house) throw new Refused("hosting is off on this relayer");
+    const body = await readBody(req);
+    if (!limit(ip, "host", 4, 3600 * 1000)) throw new Refused("too many new tables from here; try again later");
+    if (!limit("all", "host", 120, 24 * 3600 * 1000)) throw new Refused("the house has opened enough tables today; try tomorrow");
+    try {
+      return { table: await house.host(Number(body.size), String(body.inviteHash ?? "")) };
+    } catch (e) {
+      throw new Refused(String(e.message ?? e).split("\n")[0].slice(0, 160));
+    }
+  }
+  if (req.method === "POST" && path === "/v1/house/fill") {
+    if (!house) throw new Refused("house bots are off on this relayer");
+    const body = await readBody(req);
+    const id = Number(body.table);
+    const invite = String(body.invite ?? "");
+    if (!Number.isSafeInteger(id) || id < 1 || id > await knownTables()) throw new Refused("no such table");
+    const t = await readTable(provider, REALM, id, { logTail: 0 });
+    // A private table: only someone holding its invite code may bring the house in.
+    if (t.invite && createHash("sha256").update(invite).digest("hex") !== t.inviteHash) throw new Refused("wrong invite code");
+    if (!limit(ip, "fill", 6, 3600 * 1000)) throw new Refused("too many requests from here; try again later");
+    try {
+      return { seated: await house.fill(id, invite) };
+    } catch (e) {
+      throw new Refused(String(e.message ?? e).split("\n")[0].slice(0, 160));
     }
   }
   if (req.method === "POST" && path === "/v1/sponsor") return fundBurner(ip, await readBody(req));

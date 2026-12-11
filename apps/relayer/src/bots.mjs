@@ -22,6 +22,11 @@ export class House {
     this.tables = fs.existsSync(dataFile) ? JSON.parse(fs.readFileSync(dataFile, "utf8")) : {};
     this.busy = new Set();
     this.botAddrs = [];
+    // Tables the house opened for someone else to host. Kept so a new house table is never
+    // mistaken for one of these, and so table creation runs one at a time.
+    this.hostedFile = dataFile.replace(/\.json$/, "") + "-hosted.json";
+    this.hosted = new Set(fs.existsSync(this.hostedFile) ? JSON.parse(fs.readFileSync(this.hostedFile, "utf8")) : []);
+    this.creating = Promise.resolve();
   }
 
   async init() {
@@ -45,9 +50,7 @@ export class House {
     const key = `pending-${Date.now()}`;
     this.tables[key] = { status: "opening" };
     try {
-      const before = await this.#nextID();
-      await this.bots[0].call(this.pkg, "NewTable", [SIZE, false, ""], { gas: 6_000_000 });
-      const id = await this.#findOurTable(before);
+      const id = await this.#create(SIZE, "");
       const t = { id, status: "seating", createdAt: Date.now(), bots: this.bots.slice(0, SIZE - 1).map(() => ({
         idSecret: String(rnd()), ticketSecret: String(rnd()), seed: randomBytes(32).toString("hex"), done: {} })) };
       delete this.tables[key];
@@ -69,6 +72,62 @@ export class House {
     }
   }
 
+  // Seat house bots in the empty seats of a table someone else opened (friends who are short of
+  // players). Needs the table's invite code when it has one, like any other player.
+  async fill(id, invite = "") {
+    if (Object.values(this.tables).some((t) => t.id === id)) throw new Error("the house is already at this table");
+    const s = await readTable(this.provider, this.pkg, id, { logTail: 0 });
+    if (s.phase !== PH.OPEN) throw new Error("this table is not taking seats");
+    const empty = s.size - s.seats.length;
+    if (s.seats.length === 0) throw new Error("sit down first; the house fills seats around people");
+    if (empty < 1) throw new Error("this table is full");
+    if (empty > this.bots.length) throw new Error(`the house has ${this.bots.length} bots; find ${empty - this.bots.length} more players first`);
+    const t = { id, status: "seating", createdAt: Date.now(), guest: true, bots: this.bots.slice(0, empty).map(() => ({
+      idSecret: String(rnd()), ticketSecret: String(rnd()), seed: randomBytes(32).toString("hex"), done: {} })) };
+    this.tables[id] = t;
+    this.save();
+    try {
+      for (let i = 0; i < t.bots.length; i++) {
+        const b = t.bots[i];
+        b.idCommit = h10(await fb.idCommit(BigInt(b.idSecret)));
+        const seedCommit = createHash("sha256").update(Buffer.from(b.seed, "hex")).digest("hex");
+        await this.bots[i].call(this.pkg, "Sit", [id, b.idCommit, seedCommit, invite], { send: 500_000, gas: 8_000_000 });
+      }
+    } catch (e) {
+      // Whoever did sit stays and plays; the rest of the seats stay open for people.
+      this.log(`house fill at ${id}: ${String(e.message ?? e).slice(0, 160)}`);
+      throw e;
+    } finally {
+      t.status = "playing";
+      this.save();
+    }
+    this.log(`house bots filled ${empty} seats at table ${id}`);
+    return empty;
+  }
+
+  // Open an empty private table for a person to host: they share the invite link with friends.
+  // The house pays the table's fee and storage deposit; it takes no seat.
+  async host(size, inviteHash) {
+    if (!Number.isInteger(size) || size < 5 || size > 8) throw new Error("tables have 5 to 8 seats");
+    if (!/^[0-9a-f]{64}$/.test(inviteHash)) throw new Error("bad invite hash");
+    const id = await this.#create(size, inviteHash);
+    this.hosted.add(id);
+    fs.writeFileSync(this.hostedFile, JSON.stringify([...this.hosted].slice(-500)), { mode: 0o600 });
+    this.log(`hosted table ${id} (${size} seats) opened`);
+    return id;
+  }
+
+  // NewTable from the first bot, one at a time, and find the id it got.
+  #create(size, inviteHash) {
+    const run = this.creating.then(async () => {
+      const before = await this.#nextID();
+      await this.bots[0].call(this.pkg, "NewTable", [size, false, inviteHash], { gas: 6_000_000 });
+      return this.#findOurTable(before);
+    });
+    this.creating = run.catch(() => {});
+    return run;
+  }
+
   async #nextID() {
     const { qeval, qnum } = await import("./chain.mjs");
     return qnum(await qeval(this.provider, this.pkg, "nextID"));
@@ -80,7 +139,7 @@ export class House {
       const n = await this.#nextID();
       for (let id = n - 1; id >= from; id--) {
         const s = await readTable(this.provider, this.pkg, id, { logTail: 0 });
-        if (s.creator === me && s.seats.length === 0 && !Object.values(this.tables).some((t) => t.id === id)) return id;
+        if (s.creator === me && s.seats.length === 0 && !this.hosted.has(id) && !Object.values(this.tables).some((t) => t.id === id)) return id;
       }
       await sleep(2000);
     }
@@ -161,13 +220,13 @@ export class House {
           b.done[`night${s.round}`] = true;
         }, true);
       case PH.DAY: {
-        // A bot votes once a day. It waits for the human's vote for a while, then mostly follows it,
-        // unless that vote is against the bot itself. A bot never votes for itself.
-        const human = s.seats.findIndex((x) => !this.botAddrs.includes(x.addr));
-        const humanVote = human >= 0 && s.seats[human].alive ? s.seats[human].vote : -1;
+        // A bot votes once a day. It waits a while for the people at the table to vote, then
+        // mostly follows one of their votes, unless that vote is against the bot itself. A bot
+        // never votes for itself.
+        const people = s.seats.map((x, k) => k).filter((k) => !this.botAddrs.includes(s.seats[k].addr) && s.seats[k].alive);
         const waitedEnough = !t.dayStart || t.dayStart.round !== s.round ? false : Date.now() - t.dayStart.at > 45_000;
         if (!t.dayStart || t.dayStart.round !== s.round) t.dayStart = { round: s.round, at: Date.now() };
-        if (humanVote < 0 && !waitedEnough && human >= 0 && s.seats[human].alive) return;
+        if (!waitedEnough && people.some((k) => s.seats[k].vote < 0)) return;
         return this.#eachBot(t, s, async (b, i) => {
           const me = seatOf(i);
           if (!s.seats[me].alive || b.done[`day${s.round}`]) return;
@@ -175,8 +234,10 @@ export class House {
           const slot = s.tickets.indexOf(b.ticketCommit);
           const others = s.seats.map((x, k) => k).filter((k) => k !== me && s.seats[k].alive);
           let target = pick(others);
-          if (humanVote >= 0 && humanVote !== me && humanVote !== 15 && Math.random() < 0.7) target = humanVote;
-          if (s.roles[slot] === fb.ROLE.SPIKER && humanVote === me) target = human; // a cornered Spiker hits back
+          const leads = people.map((k) => s.seats[k].vote).filter((v) => v >= 0 && v !== me && v !== 15);
+          if (leads.length && Math.random() < 0.7) target = pick(leads);
+          const accusers = people.filter((k) => s.seats[k].vote === me);
+          if (s.roles[slot] === fb.ROLE.SPIKER && accusers.length) target = pick(accusers); // a cornered Spiker hits back
           await this.bots[i].call(this.pkg, "Vote", [t.id, target], { gas: 10_000_000 });
           b.done[`day${s.round}`] = true;
         });
