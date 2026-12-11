@@ -180,4 +180,26 @@ export class Seat {
   exportSecrets() {
     return JSON.stringify({ table: this.table, ...this.secrets });
   }
+
+  hasSecrets() {
+    return Boolean(this.secrets?.idSecret);
+  }
+
+  // Restore a backup made by exportSecrets. It must be for this table and match this seat's
+  // identity commitment on chain, so a wrong file cannot be loaded by mistake.
+  async importSecrets(text) {
+    let b;
+    try { b = JSON.parse(text); } catch { throw new Error("That file is not a Foul Brew backup."); }
+    if (String(b.table) !== String(this.table)) throw new Error(`That backup is for table ${b.table}, not table ${this.table}.`);
+    for (const k of ["idSecret", "ticketSecret", "seed", "idCommit", "ticketCommit"]) {
+      if (typeof b[k] !== "string" || !b[k]) throw new Error("That backup is missing part of the secrets.");
+    }
+    const idCommit = h10(await fb.idCommit(BigInt(b.idSecret)));
+    if (idCommit !== b.idCommit) throw new Error("That backup does not add up: its secret does not match its commitment.");
+    const me = this.seatIndex();
+    if (me >= 0 && this.state && big(this.state.seats[me].id) !== big(idCommit)) throw new Error("That backup belongs to a different seat.");
+    const { idSecret, ticketSecret, seed, ticketCommit } = b;
+    this.secrets = { idSecret, ticketSecret, seed, idCommit, ticketCommit };
+    this.#save();
+  }
 }

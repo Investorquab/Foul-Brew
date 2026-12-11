@@ -1,5 +1,5 @@
 import "./polyfills.js";
-import { Seat, Relayer, PHASE, PHASE_NAMES, ROLE_NAMES, SKIP } from "./core.mjs";
+import { Seat, Relayer, PHASE, PHASE_NAMES, ROLE_NAMES, SKIP, BOND } from "./core.mjs";
 import { burnerWallet, adenaWallet, hasAdena } from "./wallets.js";
 
 const CONFIG = {
@@ -49,6 +49,16 @@ async function useWallet(kind) {
   return wallet;
 }
 
+// The newest unfinished table this address sits at, if any.
+async function myOpenTable(addr) {
+  const { tables } = await relayer.tables();
+  const t = tables.find((x) => x.phase < PHASE.OVER && x.players?.includes(addr));
+  return t ? t.id : null;
+}
+
+// Enough for the bond, the seat's storage deposit and the game's fees, in ugnot.
+const SEAT_NEEDS = BOND + 300_000;
+
 async function fundBurnerIfNeeded(say) {
   const bal = await wallet.balance().catch(() => 0);
   if (bal >= 800_000) return;
@@ -61,15 +71,91 @@ async function fundBurnerIfNeeded(say) {
   throw new Error("The sponsor's GNOT has not arrived yet. Try again in a minute.");
 }
 
+// A chain or wallet error, cut down to the sentence a player needs.
+function friendly(e) {
+  const t = String(e?.message ?? e);
+  const panic = /VM panic: ([^\n]+)/.exec(t) ?? /format:"([^"]+)"/.exec(t);
+  const msg = panic ? panic[1].trim() : t.split("\n")[0].replace(/^Error: /, "");
+  const known = {
+    "the phase is still running": "Not yet: the chain says this phase still has time left.",
+  };
+  if (known[msg]) return known[msg];
+  if (/insufficient funds|insufficient coins/i.test(t)) return "This wallet does not have enough testnet GNOT for that move.";
+  return msg.length > 160 ? msg.slice(0, 157) + "…" : msg;
+}
+
+// ---- Rules, in plain words ----
+const RULES_HTML = `
+  <ol class="steps">
+    <li><b>Five players, five secret cards.</b> Three Gnomes, one Herbalist, one Spiker. You see only your own card.</li>
+    <li><b>Night.</b> The Spiker picks one mug to spike. The Herbalist picks one mug to guard. Gnomes sleep.
+      If the Spiker picks a guarded mug, nothing happens; otherwise that player is out.</li>
+    <li><b>Day.</b> Everyone left votes on who to throw out. Most votes goes out. A tie or a skip throws out nobody.
+      Whoever goes out shows their card.</li>
+    <li><b>Who wins.</b> Gnomes and the Herbalist win when the Spiker is out.
+      The Spiker wins on reaching the last two.</li>
+  </ol>
+  <p class="small muted">Night and day repeat until one side wins. Your bond comes back at the end.</p>`;
+
+// The realm's log lines, said plainly.
+function plain(line) {
+  const l = line.replace(/^#\d+ /, "");
+  const rules = [
+    [/^dawn: mug (\d+) was spiked$/, (m) => `Morning: mug ${m[1]} was spiked in the night and is out.`],
+    [/^dawn: a spiked mug was saved by the Herbalist$/, () => "Morning: the Spiker struck, but the Herbalist saved that mug."],
+    [/^dawn: every mug is clean$/, () => "Morning: nobody was spiked."],
+    [/^the table threw out mug (\d+)$/, (m) => `The table voted mug ${m[1]} out.`],
+    [/^no one was thrown out$/, () => "Tie or skip: nobody was thrown out."],
+    [/^mug (\d+) was (.+)$/, (m) => `Mug ${m[1]} turns over their card: ${m[2]}.`],
+    [/^the (gnomes|spikers) win; everyone reveals$/, (m) => `The ${m[1] === "gnomes" ? "Gnomes" : "Spiker"} won. Everyone shows their card.`],
+    [/^night (\d+) falls$/, (m) => `Night ${m[1]} falls.`],
+    [/^day (\d+)$/, (m) => `Day ${m[1]}: time to vote.`],
+    [/^roles dealt$/, () => "The cards are dealt."],
+    [/^table full; tickets open$/, () => "The table is full. Shuffling the cards."],
+    [/^all tickets in; seats reveal their seeds$/, () => "Cards shuffled. Dealing."],
+  ];
+  for (const [re, f] of rules) {
+    const m = re.exec(l);
+    if (m) return f(m);
+  }
+  return l.charAt(0).toUpperCase() + l.slice(1);
+}
+
+// What is happening now, and what (if anything) you do.
+function nowText(s, alive) {
+  switch (s.phase) {
+    case PHASE.OPEN: return "Waiting for players. The game starts when all five seats are taken.";
+    case PHASE.TICKETS:
+    case PHASE.SEEDS: return "Shuffling and dealing the cards. Nothing for you to do; this takes about a minute.";
+    case PHASE.NIGHT: return alive ? "Night: everyone acts in secret. Use your card below." : "Night: the players left act in secret.";
+    case PHASE.DAY: return alive ? "Day: vote below for the mug you think is the Spiker." : "Day: the players left are voting.";
+    case PHASE.REVEAL: return "Someone is out. Their card is being turned over.";
+    case PHASE.END: return "The game is decided. Every card is being turned over.";
+    case PHASE.OVER: return "Game over.";
+    default: return "This table was cancelled.";
+  }
+}
+
+const STEPS = ["Seats", "Deal", "Night", "Day", "Result"];
+function stepOf(s) {
+  if (s.phase === PHASE.OPEN) return 0;
+  if (s.phase <= PHASE.SEEDS) return 1;
+  if (s.phase === PHASE.NIGHT) return 2;
+  if (s.phase === PHASE.DAY) return 3;
+  if (s.phase === PHASE.REVEAL) return /spiked/.test(s.log.at(-2) ?? s.log.at(-1) ?? "") ? 2 : 3;
+  return 4;
+}
+
 // ---- Landing ----
 async function landing() {
   app.innerHTML = `
     <section class="hero">
       <div>
         <h1>Someone at this table has spiked the ale.</h1>
-        <p class="lead">A hidden-role game on Gno.land. Nobody deals the cards: the table deals itself from every player's seed.
-        At night the poisoner, the herbalist and everyone else send proofs that look exactly alike, so the chain never learns who did what.</p>
-        <p class="muted small">Five seats. About ten minutes. A refundable 0.5 testnet GNOT bond keeps everyone honest.</p>
+        <p class="lead">Five players sit down. One of them is secretly the Spiker, knocking out a player each night.
+        Each day the table votes someone out. Catch the Spiker before it's down to the last two.</p>
+        <p class="muted small">It runs entirely on Gno.land, with no dealer and no server that knows the cards. Zero-knowledge proofs keep every night move secret, even from the chain.
+        Five seats, a few minutes a game, and a refundable 0.5 testnet GNOT bond.</p>
       </div>
       <div class="panel">
         <h2>Play against the house</h2>
@@ -81,6 +167,10 @@ async function landing() {
         <p class="small muted" style="margin-top:10px">No wallet: this browser makes a throwaway key and the house sponsor funds the seat. Adena: your own wallet and testnet GNOT. You approve once, when you sit down; that approval also lets this tab sign your later moves for this game only, for four hours.</p>
         <p class="status" id="say"></p>
       </div>
+    </section>
+    <section class="panel howto">
+      <h2>How to play</h2>
+      ${RULES_HTML}
     </section>
     <div class="grid2">
       <section class="panel">
@@ -100,6 +190,12 @@ async function landing() {
       say(kind === "adena" ? "Connecting Adena…" : "Making your throwaway key…");
       await useWallet(kind);
       if (kind === "burner") await fundBurnerIfNeeded(say);
+      // Already seated at a game that is still running? Go back to it rather than take a new seat.
+      const mine = await myOpenTable(await wallet.address()).catch(() => null);
+      if (mine !== null) {
+        location.hash = `#/t/${mine}`;
+        return;
+      }
       say("Finding a house table…");
       const { table } = await relayer.house();
       location.hash = `#/t/${table}?join=1`;
@@ -127,9 +223,9 @@ async function landing() {
 
 // ---- A table ----
 const ROLE_TEXT = {
-  0: ["Gnome", "Find the Spiker. At night you sleep; by day you vote."],
-  1: ["Spiker", "Each night, spike one mug. Survive until the Spikers match the rest."],
-  2: ["Herbalist", "Each night, guard one mug from poison. You may guard yourself."],
+  0: ["Gnome", "You are on the good side. At night you just sleep. By day, vote out whoever you think is the Spiker. You win when the Spiker is out."],
+  1: ["Spiker", "Each night, spike one mug: that player is out unless the Herbalist guarded them. By day, blend in and vote like everyone else. You win on reaching the last two."],
+  2: ["Herbalist", "You are on the Gnomes' side. Each night, guard one mug (yours counts). If the Spiker picks it, that player survives. You win when the Spiker is out."],
 };
 
 function tableView(id, join) {
@@ -146,8 +242,10 @@ function tableView(id, join) {
     <div class="board">
       <div><div class="felt" id="felt"></div></div>
       <div>
+        <section class="panel" id="guide"></section>
         <section class="panel" id="me"></section>
         <section class="panel" id="act"></section>
+        <details class="panel rules"><summary>How to play</summary>${RULES_HTML}</details>
         <section class="panel"><h3>What the chain sees</h3><div id="sees" class="sees"></div></section>
         <section class="panel"><h3>Table log</h3><ol class="log" id="log" reversed></ol></section>
       </div>
@@ -173,7 +271,7 @@ function tableView(id, join) {
       height = state.height ?? height;
       if (seat) {
         seat.state = state;
-        if (!busy) seat.auto().catch((e) => note("error", e.message));
+        if (!busy && seat.hasSecrets()) seat.auto().catch((e) => note("error", friendly(e)));
       }
       render();
     } catch (e) {
@@ -189,19 +287,44 @@ function tableView(id, join) {
     try {
       await f();
     } catch (e) {
-      note("error", `${label}: ${e.message}`);
+      note("error", `${label}: ${friendly(e)}`);
     } finally {
       busy = false;
       renderAct();
     }
   };
 
+  function renderGuide() {
+    const s = state;
+    const meIdx = seat ? seat.seatIndex() : -1;
+    const alive = meIdx >= 0 && s.seats[meIdx]?.alive;
+    const step = stepOf(s);
+    const news = s.log.filter((l) => /dawn|threw out|no one was|was (a|the) |win;/.test(l)).slice(-2).map(plain);
+    document.getElementById("guide").innerHTML = `
+      <ol class="stepper">${STEPS.map((x, k) => `<li class="${k === step ? "on" : k < step ? "done" : ""}">${x}</li>`).join("")}</ol>
+      <p class="now">${esc(nowText(s, alive))}</p>
+      ${news.length ? `<ul class="news">${news.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}`;
+  }
+
+  // Sitting down: refuse early, in plain words, what the chain would refuse for a fee.
+  async function takeSeat() {
+    const elsewhere = await myOpenTable(await wallet.address()).catch(() => null);
+    if (elsewhere !== null && elsewhere !== id) throw new Error(`You are already playing at table ${elsewhere}. Finish that game first.`);
+    const bal = await wallet.balance().catch(() => null);
+    if (bal !== null && bal < SEAT_NEEDS) {
+      throw new Error(`You need at least ${(SEAT_NEEDS / 1e6).toFixed(1)} testnet GNOT to sit (the 0.5 bond comes back at the end); this wallet has ${(bal / 1e6).toFixed(2)}.`);
+    }
+    await ensureSeat();
+    await seat.sit();
+  }
+
   function render() {
+    renderGuide();
     renderFelt();
     renderMe();
     renderAct();
     renderSees();
-    document.getElementById("log").innerHTML = state.log.slice().reverse().map((l) => `<li>${esc(l.replace(/^#\d+ /, ""))}</li>`).join("");
+    document.getElementById("log").innerHTML = state.log.slice().reverse().map((l) => `<li>${esc(plain(l))}</li>`).join("");
   }
 
   function renderFelt() {
@@ -243,6 +366,8 @@ function tableView(id, join) {
     if (meIdx >= 0 && r !== null && r !== undefined) {
       const [name, goal] = ROLE_TEXT[r];
       card = `<div class="card ${name.toLowerCase()}"><div class="small">Your card, known only to this browser</div><h3>${name}</h3><p>${goal}</p></div>`;
+    } else if (meIdx >= 0 && seat && !seat.hasSecrets() && state.phase > PHASE.OPEN) {
+      card = `<p class="muted">You hold mug ${meIdx}, but your card's secrets are not in this browser.</p>`;
     } else if (meIdx >= 0) {
       card = `<p class="muted">You hold mug ${meIdx}. Your card arrives when every seed is in.</p>`;
     } else {
@@ -261,7 +386,13 @@ function tableView(id, join) {
     const others = s.seats.map((_, k) => k).filter((k) => k !== meIdx && s.seats[k].alive);
     const expired = height && height > s.deadline && s.phase > PHASE.OPEN && s.phase < PHASE.OVER;
     let h = "";
-    if (s.phase === PHASE.OPEN && meIdx < 0) {
+    const lost = seat && meIdx >= 0 && !seat.hasSecrets() && s.phase > PHASE.OPEN && s.phase < PHASE.OVER;
+    if (lost) {
+      h = `<h3>Your card is not in this browser</h3>
+        <p>You sit at mug ${meIdx}, but the secrets behind your card were made in another browser (or this one's site data was cleared). Without them you cannot move.</p>
+        <p class="muted">Open the game in the browser you sat down with, or load the backup file you saved with "Back up this table's secrets".</p>
+        <div class="choices"><label class="btn primary">Load backup<input type="file" id="import" accept="application/json,.json" hidden></label></div>`;
+    } else if (s.phase === PHASE.OPEN && meIdx < 0) {
       const full = s.seats.length >= s.size;
       h = `<h3>Take a seat</h3><p class="muted">Bond: 0.5 testnet GNOT, returned when the game ends if you play it out.</p>
         <div class="choices">${wallet ? `<button class="primary" id="sit" ${full || busy ? "disabled" : ""}>Sit down</button>` :
@@ -277,8 +408,8 @@ function tableView(id, join) {
       if (seat.nightDone()) {
         h = `<h3>Night ${s.round}</h3><p>Your proof is in. Waiting for the others: ${s.proofs} of ${s.seats.filter((x) => x.alive).length}.</p>`;
       } else if (r === 0) {
-        h = `<h3>Night ${s.round}</h3><p class="muted">Gnomes sleep, but still send a proof so nobody can tell you apart from the Spiker.</p>
-          <div class="choices"><button class="primary" id="sleep" ${busy ? "disabled" : ""}>Send my sleep proof</button></div>`;
+        h = `<h3>Night ${s.round}</h3><p class="muted">Gnomes have no night move: you sleep. Your browser still sends a sleep proof that looks exactly like the Spiker's and the Herbalist's, so nobody can tell who did what.</p>
+          <div class="choices"><button class="primary" id="sleep" ${busy ? "disabled" : ""}>Sleep</button></div>`;
       } else {
         const verb = r === 1 ? "Spike" : "Guard";
         const targets = r === 2 ? [meIdx, ...others] : others;
@@ -301,18 +432,26 @@ function tableView(id, join) {
       h = `<h3>${esc(PHASE_NAMES[s.phase])}</h3><p class="muted">${meIdx >= 0 ? "You are out of the game. You can keep watching." : "Watching."}</p>`;
     }
     if (expired) h += `<div class="choices"><button id="close" ${busy || !wallet ? "disabled" : ""}>Move the table on</button></div><p class="small muted">The phase has run out of time. Anyone can close it.</p>`;
-    if (seat && meIdx >= 0) h += `<p class="small" style="margin-top:12px"><a href="#" id="export">Back up this table's secrets</a></p>`;
+    if (seat && meIdx >= 0 && seat.hasSecrets()) h += `<p class="small" style="margin-top:12px"><a href="#" id="export">Back up this table's secrets</a></p>`;
+    // Redraw only on change, so a click is never lost to a refresh.
+    if (el.dataset.html === h) return;
+    el.dataset.html = h;
     el.innerHTML = h;
 
     const on = (sel, f) => el.querySelectorAll(sel).forEach((b) => (b.onclick = f));
     on("#w-burner", () => run("Joining", async () => { await useWallet("burner"); await fundBurnerIfNeeded((t) => note("info", t)); await ensureSeat(); renderAct(); }));
     on("#w-adena", () => run("Joining", async () => { await useWallet("adena"); await ensureSeat(); renderAct(); }));
-    on("#sit", () => run("Taking a seat", async () => { await ensureSeat(); await seat.sit(); }));
+    on("#sit", () => run("Taking a seat", takeSeat));
     on("#sleep", () => run("Night", () => seat.night(null)));
     on("[data-t]", (e) => { chosen = Number(e.currentTarget.dataset.t); renderAct(); });
     on("#night-go", () => run("Night", async () => { await seat.night(chosen); chosen = null; }));
     on("[data-v]", (e) => { const v = Number(e.currentTarget.dataset.v); run("Vote", () => seat.vote(v)); });
     on("#close", () => run("Closing the phase", () => seat.closePhase()));
+    const imp = el.querySelector("#import");
+    if (imp) imp.onchange = () => run("Loading the backup", async () => {
+      await seat.importSecrets(await imp.files[0].text());
+      note("info", "Backup loaded. Your card is back.");
+    });
     on("#export", (e) => {
       e.preventDefault();
       const blob = new Blob([seat.exportSecrets()], { type: "application/json" });
@@ -340,7 +479,7 @@ function tableView(id, join) {
     if (join && seat) {
       const s = await relayer.table(id);
       seat.state = s;
-      if (s.phase === PHASE.OPEN && seat.seatIndex() < 0) await run("Taking a seat", () => seat.sit());
+      if (s.phase === PHASE.OPEN && seat.seatIndex() < 0) await run("Taking a seat", takeSeat);
     }
     tick();
   })();

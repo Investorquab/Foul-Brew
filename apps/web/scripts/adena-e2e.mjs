@@ -84,6 +84,7 @@ rec.table = Number(/#\/t\/(\d+)/.exec(page.url())[1]);
 say(`table ${rec.table}`);
 
 const seen = new Set();
+let clickedSit = false; // once only: a failed sit costs a fee
 const started = Date.now();
 for (;;) {
   await page.waitForTimeout(2000);
@@ -93,15 +94,15 @@ for (;;) {
   if (!seen.has(key)) { seen.add(key); say(`${phase}: ${act.replace(/\s+/g, " ").slice(0, 110)}`); rec.steps.push({ at: Date.now() - started, phase, act: act.slice(0, 200) }); }
   if (/You won|You lost|Cancelled|The .* won/.test(act)) break;
   if (!seen.has(`shot-${phase}`) && phase) { seen.add(`shot-${phase}`); await shot(`${String(seen.size).padStart(2, "0")}-${phase.replace(/\W+/g, "-")}`); }
-  if (await page.$("#sit:not([disabled])")) await page.click("#sit");
+  if (!clickedSit && await page.$("#sit:not([disabled])")) { clickedSit = true; await page.click("#sit"); }
   else if (await page.$("#sleep:not([disabled])")) await page.click("#sleep");
   else if (await page.$("[data-t]") && await page.$("#night-go")) {
     const ts = await page.$$("[data-t]");
-    await ts[Math.floor(Math.random() * ts.length)].click();
-    await page.click("#night-go");
+    await ts[Math.floor(Math.random() * ts.length)].click().catch(() => {});
+    await page.click("#night-go", { timeout: 5000 }).catch(() => say("night click missed; retrying"));
   } else if (await page.$("[data-v]:not([disabled])") && !/Your vote:/.test(act)) {
     const vs = await page.$$("[data-v]");
-    await vs[Math.floor(Math.random() * (vs.length - 1))].click();
+    await vs[Math.floor(Math.random() * (vs.length - 1))].click().catch(() => {});
   }
   if (await page.$("#close:not([disabled])")) await page.click("#close");
   if (Date.now() - started > 40 * 60 * 1000) { say("giving up after 40 minutes"); break; }

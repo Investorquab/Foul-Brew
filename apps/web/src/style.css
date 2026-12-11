@@ -49,8 +49,9 @@ button, .btn {
 button:hover:not(:disabled), .btn:hover { border-color: var(--amber); color: #fff; }
 button:focus-visible, .btn:focus-visible, a:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
-button.primary { background: linear-gradient(#f0b34c, #c98a26); color: var(--ink); border-color: #f4c46c; }
-button.primary:hover:not(:disabled) { color: #000; }
+button.primary, .btn.primary { background: linear-gradient(#f0b34c, #c98a26); color: var(--ink); border-color: #f4c46c; }
+button.primary:hover:not(:disabled), .btn.primary:hover { color: #000; }
+label.btn { cursor: pointer; }
 button.danger { border-color: var(--blood); }
 button.chosen { outline: 3px solid var(--amber); }
 
@@ -148,3 +149,18 @@ p { margin: 0 0 12px; }
 .err { color: #ffb4a6; }
 .sees { font-size: 14px; }
 .sees b { color: var(--parchment); }
+
+/* How to play */
+.howto { margin-bottom: 16px; }
+.steps { margin: 0; padding-left: 22px; display: grid; gap: 8px; max-width: 60em; }
+.steps li { line-height: 1.5; }
+.rules summary { cursor: pointer; font: 700 18px var(--serif); color: var(--amber); }
+.rules[open] summary { margin-bottom: 10px; }
+
+/* Where the game is now */
+.stepper { list-style: none; display: flex; gap: 6px; padding: 0; margin: 0 0 10px; flex-wrap: wrap; }
+.stepper li { font-size: 13px; padding: 3px 10px; border-radius: 999px; border: 1px solid rgba(181, 164, 135, 0.35); color: var(--muted); }
+.stepper li.done { color: var(--text); border-color: rgba(233, 167, 59, 0.35); }
+.stepper li.on { color: var(--ink); background: var(--amber); border-color: var(--amber); font-weight: 700; }
+.now { font-size: 17px; margin: 0; }
+.news { margin: 8px 0 0; padding-left: 18px; color: var(--parchment); }

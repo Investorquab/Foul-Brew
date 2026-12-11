@@ -166,7 +166,7 @@ async function route(req, ip) {
       const ids = [...Array(Math.min(n, 20)).keys()].map((i) => n - i);
       const tables = await Promise.all(ids.map((id) => readTable(provider, REALM, id, { logTail: 0 }).catch(() => null)));
       return { count: n, tables: tables.filter(Boolean).map(({ id, size, slow, invite, phase, seats, winner }) =>
-        ({ id, size, slow, invite, phase, seated: seats.length, house: house ? seats.some((x) => house.botAddrs.includes(x.addr)) : false, winner })) };
+        ({ id, size, slow, invite, phase, seated: seats.length, players: seats.map((x) => x.addr), house: house ? seats.some((x) => house.botAddrs.includes(x.addr)) : false, winner })) };
     });
   }
   let m = /^\/v1\/table\/(\d{1,12})$/.exec(path);
