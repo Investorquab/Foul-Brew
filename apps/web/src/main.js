@@ -1,6 +1,6 @@
 import "./polyfills.js";
 import { Seat, Relayer, PHASE, PHASE_NAMES, ROLE_NAMES, SKIP, BOND } from "./core.mjs";
-import { burnerWallet, adenaWallet, hasAdena } from "./wallets.js";
+import { verifyDeal } from "./verify.mjs";
 
 const CONFIG = {
   relayer: import.meta.env.VITE_RELAYER_URL ?? "http://127.0.0.1:8787",
@@ -21,27 +21,34 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const short = (a) => (a ? `${a.slice(0, 7)}…${a.slice(-4)}` : "");
 const gnot = (u) => (u / 1e6).toFixed(2);
 
-// ---- Proofs run in a worker ----
-const worker = new Worker(new URL("./prover.worker.js", import.meta.url), { type: "module" });
+// ---- Proofs run in a worker, started on the first proof ----
+let worker = null;
 const pending = new Map();
 let nextJob = 0;
-worker.onmessage = ({ data }) => {
-  const p = pending.get(data.id);
-  pending.delete(data.id);
-  if (data.error) p.reject(new Error(data.error));
-  else p.resolve(data);
-};
 const zkBase = new URL("zk/", document.baseURI).href;
 const prover = (circuit, input) => new Promise((resolve, reject) => {
+  if (!worker) {
+    worker = new Worker(new URL("./prover.worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = ({ data }) => {
+      const p = pending.get(data.id);
+      pending.delete(data.id);
+      if (data.error) p.reject(new Error(data.error));
+      else p.resolve(data);
+    };
+  }
   const id = nextJob++;
   pending.set(id, { resolve, reject });
   worker.postMessage({ id, circuit, input, zkBase });
 });
 
+// Wallet code (gno-js-client and friends) loads only when someone picks a wallet.
+const hasAdena = () => typeof window !== "undefined" && Boolean(window.adena);
+
 const store = { get: (k) => localStorage.getItem(k), set: (k, v) => localStorage.setItem(k, v) };
 
 // ---- Wallet choice ----
 async function useWallet(kind) {
+  const { burnerWallet, adenaWallet } = await import("./wallets.js");
   wallet = kind === "adena" ? await adenaWallet(CONFIG) : await burnerWallet(CONFIG);
   localStorage.setItem("foulbrew/v1/wallet", kind);
   const addr = await wallet.address();
@@ -214,7 +221,7 @@ async function landing() {
       <table class="tables"><thead><tr><th>Table</th><th>Seats</th><th>Phase</th><th></th></tr></thead><tbody>
       ${tables.map((t) => `<tr><td>#${t.id}${t.house ? ' <span class="muted small">house</span>' : ""}</td><td>${t.seated}/${t.size}</td>
         <td>${esc(PHASE_NAMES[t.phase])}${t.winner ? ` <span class="muted small">(${esc(t.winner)})</span>` : ""}</td>
-        <td><a href="#/t/${t.id}">${t.phase === PHASE.OPEN ? "Look" : "Watch"}</a></td></tr>`).join("")}
+        <td><a href="#/t/${t.id}">${t.phase === PHASE.OPEN ? "Look" : "Watch"}</a>${t.phase >= PHASE.NIGHT && t.phase <= PHASE.OVER ? ` · <a href="#/verify/${t.id}">Verify</a>` : ""}</td></tr>`).join("")}
       </tbody></table>` : `<p class="muted">No tables yet.</p>`;
   } catch (e) {
     document.getElementById("tables").innerHTML = `<p class="err">Could not read tables: ${esc(e.message)}</p>`;
@@ -470,6 +477,7 @@ function tableView(id, join) {
     const relayerAddr = health?.relayer ? short(health.relayer) : "the relayer";
     let t = `<p>Seats and bonds: <b>${s.seats.length}</b>. Tickets in: <b>${s.tickets.length}</b>, every one sent by ${esc(relayerAddr)}.</p>`;
     if (s.roles.length) t += `<p>Roles by ticket slot (public): ${s.roles.map((r, k) => `${k}: ${ROLE_NAMES[r]}`).join(", ")}. Which seat holds which slot: hidden.</p>`;
+    if (s.roles.length) t += `<p><a href="#/verify/${s.id}">Verify the deal yourself</a>: redo the shuffle from public data, no wallet.</p>`;
     if (s.phase === PHASE.NIGHT) t += `<p>Tonight: <b>${s.proofs}</b> of ${s.seats.filter((x) => x.alive).length} night proofs. Each is valid and from a living seat; the chain cannot tell a poison from a sleep.</p>`;
     t += `<p class="small"><a href="${CONFIG.gnoweb}/r/${CONFIG.realm.split("gno.land/r/")[1]}:t/${s.id}" target="_blank" rel="noopener">See this table on gnoweb</a></p>`;
     document.getElementById("sees").innerHTML = t;
@@ -489,12 +497,38 @@ function tableView(id, join) {
   return { stop: () => (stopped = true) };
 }
 
+// ---- Verify the deal ----
+async function verifyView(id) {
+  app.innerHTML = `<p><a href="#/t/${id}">Back to table ${id}</a></p>
+    <section class="panel verify"><h2>Verify the deal at table ${id}</h2>
+    <p class="muted">Nobody deals the cards, not even us. Each player commits to a secret seed when they sit, and the shuffle is
+    the mix of every seed and every anonymous ticket. This page redoes that shuffle in your browser from public chain data, with no wallet.
+    If even one player kept their seed secret until the reveal, nobody could have known or steered the deal.</p>
+    <div id="checks"><p class="muted">Reading the table from the chain…</p></div></section>`;
+  const el = document.getElementById("checks");
+  try {
+    const t = await relayer.table(id);
+    if (!("dealSeed" in t)) throw new Error("This relayer does not serve the seeds yet.");
+    const r = verifyDeal(t);
+    if (!r.ready) { el.innerHTML = `<p class="muted">${esc(r.why)}</p>`; return; }
+    const all = r.checks.every((c) => c.ok);
+    el.innerHTML = `<p class="verdict ${all ? "ok" : "bad"}">${all ? "The deal checks out." : "Something does not add up."}</p>
+      <ol class="checks">${r.checks.map((c) => `<li class="${c.ok ? "ok" : "bad"}"><b>${c.ok ? "Pass" : "Fail"}: ${esc(c.name)}.</b> <span class="muted">${esc(c.detail)}</span></li>`).join("")}</ol>
+      <p class="small muted">Which seat held which slot stays hidden until that seat opens its ticket. The roles shown here are by ticket slot, as on the chain.</p>
+      <p class="small"><a href="${CONFIG.gnoweb}/r/${CONFIG.realm.split("gno.land/r/")[1]}:t/${id}" target="_blank" rel="noopener">See the same table on gnoweb</a></p>`;
+  } catch (e) {
+    el.innerHTML = `<p class="err">Could not check this table: ${esc(friendly(e))}</p>`;
+  }
+}
+
 // ---- Routing ----
 async function route() {
   view?.stop();
   view = null;
   const m = /^#\/t\/(\d+)(\?join=1)?/.exec(location.hash);
+  const v = /^#\/verify\/(\d+)/.exec(location.hash);
   if (m) view = tableView(Number(m[1]), Boolean(m[2]));
+  else if (v) await verifyView(Number(v[1]));
   else await landing();
 }
 window.addEventListener("hashchange", route);

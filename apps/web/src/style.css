@@ -164,3 +164,10 @@ p { margin: 0 0 12px; }
 .stepper li.on { color: var(--ink); background: var(--amber); border-color: var(--amber); font-weight: 700; }
 .now { font-size: 17px; margin: 0; }
 .news { margin: 8px 0 0; padding-left: 18px; color: var(--parchment); }
+
+/* Verify the deal */
+.verdict { font: 700 22px var(--serif); margin: 12px 0; }
+.verdict.ok { color: var(--herb); }
+.verdict.bad, .checks li.bad b { color: var(--blood); }
+.checks { display: grid; gap: 10px; padding-left: 22px; }
+.checks li.ok b { color: var(--herb); }

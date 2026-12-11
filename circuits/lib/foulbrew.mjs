@@ -1,7 +1,6 @@
 // Shared helpers for Foul Brew proofs: secrets, commitments, packing and proof formatting.
 // Used by the web client, the relayer, the bot runner and the tests, so every party builds
 // exactly the same public inputs that the realm builds on chain.
-import { buildPoseidon } from "circomlibjs";
 
 export const N = 8;
 export const MODE = { TICKET: 0, NIGHT: 1, REVEAL: 2 };
@@ -11,7 +10,8 @@ const MASK80 = (1n << 80n) - 1n;
 
 let P;
 export async function poseidon() {
-  if (!P) P = await buildPoseidon();
+  // Loaded on first use, so pages that only check a deal stay small.
+  if (!P) P = await (await import("circomlibjs")).buildPoseidon();
   return (...xs) => P.F.toObject(P(xs.map(BigInt)));
 }
 
@@ -98,6 +98,7 @@ export function moveInput({ tableId, round, mode, roles, seats, tickets, idSecre
 // ---- The deal, identical to gno/p/foulbrew/hiddenrole (Seed, Deal, Counts) ----
 import { sha256 as nobleSha256 } from "@noble/hashes/sha2";
 const sha256 = (buf) => nobleSha256(buf);
+export const sha256Bytes = sha256;
 const u64be = (x) => { const b = new Uint8Array(8); new DataView(b.buffer).setBigUint64(0, BigInt(x)); return b; };
 const cat = (...xs) => { const out = new Uint8Array(xs.reduce((n, x) => n + x.length, 0)); let o = 0; for (const x of xs) { out.set(x, o); o += x.length; } return out; };
 export const bytes10 = (x) => { const h = BigInt(x).toString(16).padStart(20, "0"); return Uint8Array.from(h.match(/../g).map((c) => parseInt(c, 16))); };

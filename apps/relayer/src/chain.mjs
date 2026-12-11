@@ -244,9 +244,9 @@ const SNAPSHOT = (id, logTail) => `func() string {
   for i, x := range t.Seats {
     if i > 0 { o += "," }
     o += "{\\"addr\\":" + q(x.Addr.String()) + ",\\"id\\":" + q(hx(x.ID)) + ",\\"alive\\":" + bo(x.Alive) + ",\\"revealed\\":" + bo(x.Revealed)
-    o += ",\\"slot\\":" + it(int64(x.Slot)) + ",\\"vote\\":" + it(int64(x.Vote)) + ",\\"seed\\":" + bo(x.Seed != nil) + ",\\"paid\\":" + bo(x.Paid) + ",\\"said\\":" + q(x.Said) + "}"
+    o += ",\\"slot\\":" + it(int64(x.Slot)) + ",\\"vote\\":" + it(int64(x.Vote)) + ",\\"seed\\":" + bo(x.Seed != nil) + ",\\"seedHex\\":" + q(hx(x.Seed)) + ",\\"seedCommit\\":" + q(hx(x.SeedCommit)) + ",\\"paid\\":" + bo(x.Paid) + ",\\"said\\":" + q(x.Said) + "}"
   }
-  o += "],\\"tickets\\":["
+  o += "],\\"dealSeed\\":" + q(hx(t.Seed)) + ",\\"tickets\\":["
   for i, k := range t.Tickets { if i > 0 { o += "," }; o += q(hx(k)) }
   o += "],\\"roles\\":["
   for i, r := range t.Roles { if i > 0 { o += "," }; o += it(int64(r)) }
