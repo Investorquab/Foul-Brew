@@ -1,8 +1,8 @@
 # Foul Brew
 
-**A hidden-role party game that runs on Gno.land with no dealer: the players deal the cards themselves, and zero-knowledge proofs let them act at night without the chain learning who did what.**
+**A hidden-role party game that runs on Gno.land with no dealer: the players deal the cards themselves, and zero-knowledge proofs let them act at night without anyone, the chain included, learning which player made which move.**
 
-Five players sit at a table. One is secretly the Spiker, who poisons a mug each night; one is the Herbalist, who guards one. Each day the table votes someone out. Built for the Gnome Tavern Hackathon (Gno.land) and running on the onyx-1 testnet.
+Five to eight players sit at a table. One (or two) is secretly the Spiker, who poisons a mug each night; one is the Herbalist, who guards one. Each day the table talks it over and votes someone out. Host a private table and send your friends the link, or play a quick game against house bots that talk and vote too. Nobody has to sit out as the narrator. Built for the Gnome Tavern Hackathon (Gno.land) and running on the onyx-1 testnet.
 
 **Play:** https://foulbrew.185.7.81.139.sslip.io · **Realm on gnoweb:** [gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew](https://onyx.testnets.gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew)
 
@@ -19,8 +19,8 @@ Five players sit at a table. One is secretly the Spiker, who poisons a mug each 
 | A full 5-player game | 38 transactions, about 98 seconds (table 4) |
 | Proof time | 215 ms (ticket) and 325 ms (move) median in Node; 349 ms for a ticket in a desktop browser (one measurement) |
 | Wallets | none (a throwaway key funded by the house), or Adena with one approval per game |
-| Tests | gno: 3 packages; circuits: 15; relayer: 11; web: 6; all through `make check` |
-| Security | [internal audit](audit.md): 3 findings, all fixed in code |
+| Tests | gno: 3 packages; circuits: 15; relayer: 23; web: 6; all through `make check` |
+| Security | [internal audit](audit.md): 4 findings, all fixed in code |
 
 ## Contents
 
@@ -41,13 +41,13 @@ Five players sit at a table. One is secretly the Spiker, who poisons a mug each 
 
 Hidden-role games (Werewolf, Mafia and their cousins) need someone who sees every card: a moderator at the table, or a server online. Put the game on a public chain and the problem gets worse, since every move and every piece of state can be read by anyone.
 
-Foul Brew removes the dealer entirely. The deck is shuffled from seeds that every player commits to before anyone sees anything, and each player picks up an anonymous ticket that the chain can count but cannot link to a seat. At night every living player sends a proof, and a Spiker's poison looks exactly like a Gnome's sleep. The chain checks every rule and pays the bonds back, but it never learns who acted until a card is turned over.
+Foul Brew removes the dealer entirely. The deck is shuffled from seeds that every player commits to before anyone sees anything, and each player picks up an anonymous ticket that the chain can count but cannot link to a seat. At night every living player sends a move with a proof. The move itself is public (a spike, a guard or a sleep, and the mug it points at), but the proof shows only that some living player holding that card made it, never which one. The chain checks every rule and pays the bonds back, but it never learns who acted until a card is turned over.
 
 ## How to play
 
 1. **Five players, five secret cards:** three Gnomes, one Herbalist and one Spiker. You see only your own card. Six seats deal the same way with one more Gnome; seven or eight seats get two Spikers.
 2. **Night.** The Spiker picks a mug to spike and the Herbalist picks a mug to guard. Gnomes sleep. If the spiked mug was guarded, nothing happens; otherwise that player is out.
-3. **Day.** Everyone left votes on who to throw out. The most votes goes out; a tie or a skip sends nobody out. Whoever goes out shows their card.
+3. **Day.** Everyone left talks it over, in the table talk on the page or on a call, then votes on who to throw out. The most votes goes out; a tie or a skip sends nobody out. Whoever goes out shows their card.
 4. **Who wins.** The Gnomes and the Herbalist win when every Spiker is out. The Spiker wins on reaching the last two.
 
 Every player puts down a 0.5 testnet GNOT bond to sit. It comes back at the end. A player who stalls the table, for example by hiding their seed, loses it to the others.
@@ -184,7 +184,7 @@ audit.md         internal security audit
 - **Testnet only.** Bonds are testnet GNOT, and the proving keys come from a single-party setup.
 - **The last seed revealer** can work out the deal before revealing and refuse. The table then cancels and that player loses their bond; commit-reveal cannot prevent the refusal itself.
 - **A withheld ticket** cannot be traced to a seat, so the table cancels with full refunds: a waste of time, not of money.
-- **Talk happens off chain.** Quick tables expect players to talk by voice or chat; only slow tables have `Say`.
+- **Table talk is one line per seat at a time.** The realm keeps each seat's latest line for the day (`Say`, up to 140 bytes) and the page stitches them into a thread, so a line replaced within a couple of seconds can be missed by someone who was not watching. Friends on a call can just talk.
 - **One relayer.** It could refuse to forward proofs; anyone can run another, but the web app points at ours.
 - **F-1 on the live realm:** audit finding F-1 is fixed in this code but stays on the deployed realm until it is deployed again (see [audit.md](audit.md)).
 

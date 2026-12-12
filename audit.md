@@ -10,6 +10,7 @@ We attacked our own code the way a player, a spectator or a stranger on the inte
 | Attacked | the repository, local runs, testnet calls with our own test keys |
 | Not attacked | the live web server and relayer (no load or abuse against shared hosts) |
 | Tests after the audit | gno: 3 packages pass; circuits: 15; relayer: 11; web: 6; all through `make check` |
+| Re-checked | 2026-12-12: F-4 added after a review of the game's copy against the realm |
 
 ## Summary
 
@@ -47,6 +48,7 @@ Attackers assumed: a seated player trying to win or wreck a table, a spectator, 
 | F-1 | Low | The realm compared identity commitments as hex text, and hex decoding accepts upper case, so one identity could sit twice. The second seat can never make its own ticket, so the table cancels at the ticket timeout with full refunds. Any seated player can already cause that by withholding a ticket, so we found no extra gain. | `TestSecuritySameIdentityAnyCase`: the second seat was accepted | `60035ae`: compare the decoded bytes | the test passes; other spellings fail to decode | fixed in code; live realm needs a redeploy |
 | F-2 | High | The relayer marked a proof as used only after checking it, and the checks wait on the chain. Twenty copies of one valid proof sent at once were all forwarded; every copy after the first failed on chain but still cost the relayer its fee. A seated player could drain the relayer and stop every game. | `the same proof sent 20 times at once costs one transaction`: the old code paid for 20 | `f61bb7e`: claim the proof before any wait | the test passes; leading zeros and signals above the field order are refused by the relayer and the realm | fixed |
 | F-3 | Medium | A read for a table that does not exist was retried 20 times, two seconds apart, and failures were never cached. One request without a wallet became 20 queries to the RPC node and held a connection for 40 seconds. | `a read the chain refuses for good is asked once, not twenty times`: the chain was asked 20 times | `04f4127`: no retry when the VM refuses a read, one read shared by concurrent requests, unknown ids answered without the chain | 50 concurrent requests make one read | fixed |
+| F-4 | Low | The page, the README and a realm comment promised that the chain cannot tell a poison from a sleep. That was false: each night proof's public output carries the move's kind (spike, guard or sleep) and its target mug, and the realm decodes both. What stays hidden is which seat sent the move. Impact: players were misled about what is public. Everyone can see which mug was guarded each night, so a Herbalist who keeps guarding their own mug points at themselves. | Reading `hiddenrole.NightAction` and `NightMove`: both fields are decoded from the public action | `154458f` and this commit: the copy now says the move and its target are public and the sender is not; the morning line names the saved mug | every page, README and realm comment that made the claim was rewritten; the circuit tests still show a sleep looks the same whoever sends it | fixed in the copy; the game works as designed |
 
 Hardening, with no exploit shown:
 
