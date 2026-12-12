@@ -124,7 +124,7 @@ async function route(req, ip) {
     if (id > n && id <= n + 5) n = await tableCount(provider, REALM);
     if (id < 1 || id > n) throw new Refused("no such table");
     return cached(`t/${id}`, 1500, async () => {
-      const [t, h] = await Promise.all([readTable(provider, REALM, id).catch(() => { throw new Refused("no such table"); }), cached("height", 2500, () => height(provider))]);
+      const [t, h] = await Promise.all([readTable(provider, REALM, id, { logTail: 100 }).catch(() => { throw new Refused("no such table"); }), cached("height", 2500, () => height(provider))]);
       return { ...t, height: h };
     });
   }

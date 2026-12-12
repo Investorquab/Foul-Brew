@@ -254,7 +254,7 @@ const SNAPSHOT = (id, logTail) => `func() string {
   hx := func(b []byte) string { s := ""; for _, c := range b { s += string(h[c>>4]) + string(h[c&15]) }; return s }
   it := func(n int64) string { if n == 0 { return "0" }; m := ""; if n < 0 { m = "-"; n = -n }; s := ""; for n > 0 { s = string(h[n%10]) + s; n /= 10 }; return m + s }
   bo := func(b bool) string { if b { return "true" }; return "false" }
-  q := func(s string) string { o := "\\""; for i := 0; i < len(s); i++ { c := s[i]; if c == '"' || c == '\\\\' { o += "\\\\" + string(c) } else if c < 32 { o += " " } else { o += string(c) } }; return o + "\\"" }
+  q := func(s string) string { o := "\\""; for i := 0; i < len(s); i++ { c := s[i]; if c == '"' || c == '\\\\' { o += "\\\\" + string(c) } else if c < 32 { o += " " } else { o += s[i:i+1] } }; return o + "\\"" }
   o := "{\\"id\\":" + it(int64(t.ID)) + ",\\"size\\":" + it(int64(t.Size)) + ",\\"slow\\":" + bo(t.Slow) + ",\\"invite\\":" + bo(t.Invite != nil) + ",\\"inviteHash\\":" + q(hx(t.Invite))
   o += ",\\"phase\\":" + it(int64(t.Phase)) + ",\\"round\\":" + it(int64(t.Round)) + ",\\"deadline\\":" + it(t.Deadline)
   o += ",\\"creator\\":" + q(t.Creator.String()) + ",\\"winner\\":" + q(t.Winner) + ",\\"proofs\\":" + it(int64(t.proofs)) + ",\\"pending\\":" + it(int64(t.pending))

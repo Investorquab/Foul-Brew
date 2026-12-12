@@ -7,6 +7,7 @@ import { createHash, randomBytes } from "node:crypto";
 import * as snarkjs from "snarkjs";
 import * as fb from "../../../circuits/lib/foulbrew.mjs";
 import { readTable, height, sleep } from "./chain.mjs";
+import { lastNight, chooseSuspect, openingLine, voteLine } from "./talk.mjs";
 
 const PH = { OPEN: 0, TICKETS: 1, SEEDS: 2, NIGHT: 3, DAY: 4, REVEAL: 5, END: 6, OVER: 7, CANCELLED: 8 };
 const SIZE = 5;
@@ -163,7 +164,7 @@ export class House {
   }
 
   async #step(t) {
-    const s = await readTable(this.provider, this.pkg, t.id, { logTail: 0 });
+    const s = await readTable(this.provider, this.pkg, t.id, { logTail: 12 });
     const now = await height(this.provider);
     const seatOf = (i) => s.seats.findIndex((x) => x.addr === this.botAddrs[i]);
 
@@ -220,6 +221,17 @@ export class House {
           b.done[`night${s.round}`] = true;
         }, true);
       case PH.DAY: {
+        // Each living bot opens the day with one line naming its suspect, picked from public facts.
+        const alive = s.seats.map((x, k) => k).filter((k) => s.seats[k].alive);
+        const night = lastNight(s.log);
+        await this.#eachBot(t, s, async (b, i) => {
+          const me = seatOf(i);
+          if (!s.seats[me].alive || b.done[`say${s.round}`]) return;
+          b.suspect = { round: s.round, seat: chooseSuspect({ me, alive, night }) };
+          await sleep(2000 + Math.random() * 10000);
+          await this.bots[i].call(this.pkg, "Say", [t.id, openingLine({ me, suspect: b.suspect.seat, night, round: s.round })], { gas: 8_000_000 }).catch(() => {});
+          b.done[`say${s.round}`] = true;
+        });
         // A bot votes once a day. It waits a while for the people at the table to vote, then
         // mostly follows one of their votes, unless that vote is against the bot itself. A bot
         // never votes for itself.
@@ -233,12 +245,15 @@ export class House {
           await sleep(500 + Math.random() * 5000);
           const slot = s.tickets.indexOf(b.ticketCommit);
           const others = s.seats.map((x, k) => k).filter((k) => k !== me && s.seats[k].alive);
-          let target = pick(others);
+          const suspect = b.suspect?.round === s.round && others.includes(b.suspect.seat) ? b.suspect.seat : pick(others);
+          let target = suspect;
           const leads = people.map((k) => s.seats[k].vote).filter((v) => v >= 0 && v !== me && v !== 15);
-          if (leads.length && Math.random() < 0.7) target = pick(leads);
+          if (leads.length && Math.random() < 0.6) target = pick(leads);
           const accusers = people.filter((k) => s.seats[k].vote === me);
-          if (s.roles[slot] === fb.ROLE.SPIKER && accusers.length) target = pick(accusers); // a cornered Spiker hits back
+          const hitBack = s.roles[slot] === fb.ROLE.SPIKER && accusers.length > 0; // a cornered Spiker hits back
+          if (hitBack) target = pick(accusers);
           await this.bots[i].call(this.pkg, "Vote", [t.id, target], { gas: 10_000_000 });
+          await this.bots[i].call(this.pkg, "Say", [t.id, voteLine({ target, suspect, hitBack })], { gas: 8_000_000 }).catch(() => {});
           b.done[`day${s.round}`] = true;
         });
       }
