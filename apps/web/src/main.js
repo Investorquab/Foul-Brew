@@ -126,7 +126,7 @@ const RULES_HTML = `
     <li><b>Everyone gets a secret card.</b> Most players are Gnomes. One is the Herbalist. One is the Spiker (two Spikers at 7 or 8 seats). You see only your own card.</li>
     <li><b>Night.</b> The Spiker picks one mug to spike. The Herbalist picks one mug to guard. Gnomes sleep.
       If the Spiker picks a guarded mug, nothing happens; otherwise that player is out.</li>
-    <li><b>Day.</b> Talk it over (in the table talk, on a call or across the room), then vote on who to throw out. Most votes goes out; a tie or a skip throws out nobody.
+    <li><b>Day.</b> Talk it over (on a call, across the room, or in the table talk when the table has it), then vote on who to throw out. Most votes goes out; a tie or a skip throws out nobody.
       Whoever goes out shows their card.</li>
     <li><b>Who wins.</b> Gnomes and the Herbalist win when every Spiker is out.
       The Spikers win once they match the number of everyone else left.</li>
@@ -247,7 +247,7 @@ async function landing() {
       </section>
       <section class="panel">
         <h2>Quick game against the house</h2>
-        <p>You and four house bots. They talk, accuse and vote, so it is the fastest way to learn the game.</p>
+        <p>You and four house bots, the fastest way to learn the game.</p>
         <div class="choices">
           <button class="primary" id="play-burner">Play now, no wallet</button>
         </div>
@@ -488,8 +488,8 @@ function tableView(id, { join = false, invite = "" } = {}) {
     const s = state;
     const el = document.getElementById("talk");
     const meIdx = seat ? seat.seatIndex() : -1;
-    const canTalk = s.phase === PHASE.DAY && meIdx >= 0 && s.seats[meIdx].alive && wallet;
-    el.hidden = !(heard.length || s.phase === PHASE.DAY);
+    const canTalk = s.phase === PHASE.DAY && meIdx >= 0 && s.seats[meIdx].alive && wallet && (health?.talk || s.slow);
+    el.hidden = !(heard.length || canTalk);
     let feed = "", round = 0;
     for (const h of heard) {
       if (h.round !== round) { round = h.round; feed += `<li class="day">Day ${round}</li>`; }

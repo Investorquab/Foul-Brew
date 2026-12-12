@@ -18,8 +18,8 @@ const h10 = (x) => BigInt(x).toString(16).padStart(20, "0");
 
 export class House {
   // bots: Sender[] (one per bot key); relayer: the relayer's Sender, which sends every proof.
-  constructor({ provider, pkg, bots, relayer, dataFile, buildDir, log = console.log }) {
-    Object.assign(this, { provider, pkg, bots, relayer, dataFile, buildDir, log });
+  constructor({ provider, pkg, bots, relayer, dataFile, buildDir, log = console.log, talk = false }) {
+    Object.assign(this, { provider, pkg, bots, relayer, dataFile, buildDir, log, talk });
     this.tables = fs.existsSync(dataFile) ? JSON.parse(fs.readFileSync(dataFile, "utf8")) : {};
     this.busy = new Set();
     this.botAddrs = [];
@@ -226,7 +226,7 @@ export class House {
         const night = lastNight(s.log);
         await this.#eachBot(t, s, async (b, i) => {
           const me = seatOf(i);
-          if (!s.seats[me].alive || b.done[`say${s.round}`]) return;
+          if (!this.talk || !s.seats[me].alive || b.done[`say${s.round}`]) return;
           b.suspect = { round: s.round, seat: chooseSuspect({ me, alive, night }) };
           await sleep(2000 + Math.random() * 10000);
           await this.bots[i].call(this.pkg, "Say", [t.id, openingLine({ me, suspect: b.suspect.seat, night, round: s.round })], { gas: 8_000_000 }).catch(() => {});
@@ -253,7 +253,7 @@ export class House {
           const hitBack = s.roles[slot] === fb.ROLE.SPIKER && accusers.length > 0; // a cornered Spiker hits back
           if (hitBack) target = pick(accusers);
           await this.bots[i].call(this.pkg, "Vote", [t.id, target], { gas: 10_000_000 });
-          await this.bots[i].call(this.pkg, "Say", [t.id, voteLine({ target, suspect, hitBack })], { gas: 8_000_000 }).catch(() => {});
+          if (this.talk) await this.bots[i].call(this.pkg, "Say", [t.id, voteLine({ target, suspect, hitBack })], { gas: 8_000_000 }).catch(() => {});
           b.done[`day${s.round}`] = true;
         });
       }

@@ -22,6 +22,9 @@ import { makeSponsorBook } from "./sponsor.mjs";
 
 const RPC = process.env.RPC_URL ?? "http://127.0.0.1:26657";
 const REALM = process.env.REALM ?? "gno.land/r/g1pz0jmxzathsvfgkykscuugcz3vjq7xg5s9p7rw/foulbrew";
+// Table talk needs a realm that takes Say on quick tables (r/foulbrew_v2 and later). Off by
+// default, so the bots never send a line the realm would refuse.
+const TALK = process.env.TABLE_TALK === "1";
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? "127.0.0.1";
 const ORIGIN = process.env.ALLOW_ORIGIN ?? "*";
@@ -38,7 +41,7 @@ const keyFile = (env) => (process.env[env] ? JSON.parse(fs.readFileSync(process.
 
 const botKeys = keyFile("BOTS_KEY_FILE");
 const house = botKeys
-  ? await new House({ provider, pkg: REALM, relayer, dataFile: DATA + "house.json", buildDir: VK_DIR, log,
+  ? await new House({ provider, pkg: REALM, relayer, dataFile: DATA + `house-${REALM.split("/").pop()}.json`, buildDir: VK_DIR, log, talk: TALK,
       bots: await Promise.all(botKeys.map((k) => Sender.fromMnemonic(provider, k.mnemonic, { log }))) }).init()
   : null;
 const sponsorKey = keyFile("SPONSOR_KEY_FILE");
@@ -102,7 +105,7 @@ async function route(req, ip) {
   const url = new URL(req.url ?? "/", "http://x");
   const path = url.pathname;
   if (req.method === "GET" && path === "/v1/health") {
-    return { ok: true, realm: REALM, relayer: await relayer.address(), sponsor: sponsor ? await sponsor.address() : null,
+    return { ok: true, realm: REALM, talk: TALK, relayer: await relayer.address(), sponsor: sponsor ? await sponsor.address() : null,
       bots: house ? house.botAddrs : [], noWallet: Boolean(sponsor && house) };
   }
   if (req.method === "GET" && path === "/v1/tables") {
