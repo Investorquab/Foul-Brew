@@ -298,8 +298,9 @@ func (t *Table) startNight() {
 	t.logf("night " + strconv.Itoa(int(t.Round)) + " falls")
 }
 
-// Night accepts one night proof per living seat: a poison, a protect or a sleep, all alike
-// to an outsider. Sent by a relayer or a burner; the realm never learns who sent what.
+// Night accepts one night proof per living seat: a poison, a protect or a sleep. The move and
+// its target are public; the proof shows only that some living seat holding that card made it.
+// Sent by a relayer or a burner; the realm never learns which seat sent which move.
 // With two Spikers, the first poison of the night counts.
 func NightMove(cur realm, id uint64, nullifier string, action int, proof string) {
 	t := get(id)
@@ -334,7 +335,7 @@ func (t *Table) dawn() {
 		return
 	}
 	if t.poison >= 0 {
-		t.logf("dawn: a spiked mug was saved by the Herbalist")
+		t.logf("dawn: mug " + strconv.Itoa(t.poison) + " was spiked, but the Herbalist saved it")
 	} else {
 		t.logf("dawn: every mug is clean")
 	}
@@ -372,11 +373,12 @@ func Vote(cur realm, id uint64, target int) {
 	t.resolveDay()
 }
 
-// Say posts one line for the day (slow tables only; quick tables talk by voice).
+// Say posts one line of table talk for the day: the seat's latest line, cleared at the next day.
+// The line is public and signed by the seat's own address, so nobody can speak for another seat.
 func Say(cur realm, id uint64, text string) {
 	t := get(id)
 	i := t.seatOf(cur.Previous().Address())
-	if !t.Slow || t.Phase != Day || i < 0 || !t.Seats[i].Alive {
+	if t.Phase != Day || i < 0 || !t.Seats[i].Alive {
 		panic("nothing to say here")
 	}
 	if len(text) == 0 || len(text) > MaxSay || strings.ContainsAny(text, "\n\r") {

@@ -129,7 +129,7 @@ func TestFullGame(cur realm, t *testing.T) {
 		t.Fatal("the Spiker's reveal did not land")
 	}
 	page := Render("t/1")
-	for _, want := range []string{"the gnomes win", "was saved by the Herbalist", "Spiker"} {
+	for _, want := range []string{"the gnomes win", "but the Herbalist saved it", "Spiker"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("table page lacks %q", want)
 		}
@@ -301,5 +301,24 @@ func TestOnlyLivingSeatsVote(cur realm, t *testing.T) {
 	vote := func(who address, target int) { call(cross(cur), who, 0, "vote", id, target, "", "", "") }
 	mustFail(t, "outsider votes", func() { vote(host, 0) })
 	mustFail(t, "vote for seat 9", func() { vote(player(0), 9) })
-	mustFail(t, "say on a quick table", func() { call(cross(cur), player(0), 0, "say", id, 0, "it was the hat", "", "") })
+	mustFail(t, "outsider talks", func() { call(cross(cur), host, 0, "say", id, 0, "it was the hat", "", "") })
+}
+
+func TestTableTalk(cur realm, t *testing.T) {
+	reset()
+	id := seatAll(cross(cur), t)
+	say := func(i int, text string) { call(cross(cur), player(i), 0, "say", id, 0, text, "", "") }
+	mustFail(t, "talk before the day", func() { say(0, "hello") })
+	stepsUntil(cross(cur), id, "vote", 0)
+	if tables[0].Phase != Day {
+		t.Fatalf("phase %s, want Day", tables[0].Phase)
+	}
+	say(0, "Fern was quiet all night.")
+	if got := tables[0].Seats[0].Said; got != "Fern was quiet all night." {
+		t.Fatalf("said %q", got)
+	}
+	mustFail(t, "empty line", func() { say(0, "") })
+	mustFail(t, "two lines", func() { say(0, "a\nb") })
+	mustFail(t, "141 characters", func() { say(0, strings.Repeat("x", MaxSay+1)) })
+	mustFail(t, "not seated", func() { call(cross(cur), host, 0, "say", id, 0, "hi", "", "") })
 }
