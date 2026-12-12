@@ -1,5 +1,5 @@
 import "./polyfills.js";
-import { Seat, Relayer, PHASE, PHASE_NAMES, ROLE_NAMES, SKIP, BOND } from "./core.mjs";
+import { Seat, Relayer, PHASE, PHASE_NAMES, ROLE_NAMES, SKIP, BOND, MAX_SAY } from "./core.mjs";
 import { verifyDeal } from "./verify.mjs";
 
 const CONFIG = {
@@ -126,24 +126,29 @@ const RULES_HTML = `
     <li><b>Everyone gets a secret card.</b> Most players are Gnomes. One is the Herbalist. One is the Spiker (two Spikers at 7 or 8 seats). You see only your own card.</li>
     <li><b>Night.</b> The Spiker picks one mug to spike. The Herbalist picks one mug to guard. Gnomes sleep.
       If the Spiker picks a guarded mug, nothing happens; otherwise that player is out.</li>
-    <li><b>Day.</b> Talk it over (on a call, in a chat, across the room), then vote on who to throw out. Most votes goes out; a tie or a skip throws out nobody.
+    <li><b>Day.</b> Talk it over (in the table talk, on a call or across the room), then vote on who to throw out. Most votes goes out; a tie or a skip throws out nobody.
       Whoever goes out shows their card.</li>
     <li><b>Who wins.</b> Gnomes and the Herbalist win when every Spiker is out.
       The Spikers win once they match the number of everyone else left.</li>
   </ol>
   <p class="small muted">Night and day repeat until one side wins. Everyone's 0.5 testnet GNOT bond comes back at the end.</p>`;
 
-// The realm's log lines, said plainly.
-function plain(line) {
+// "The Spiker" at 5 or 6 seats, "The Spikers" at 7 or 8: the deck decides, not a guess.
+const spikerSide = (s) => ((s?.roles ?? []).filter((r) => r === 1).length > 1 ? "The Spikers" : "The Spiker");
+const winnerText = (s) => (s.winner === "gnomes" ? "The Gnomes and the Herbalist won" : s.winner === "spikers" ? `${spikerSide(s)} won` : esc(s.winner));
+
+// The realm's log lines, said plainly. s, when given, sets Spiker or Spikers.
+function plain(line, s) {
   const l = line.replace(/^#\d+ /, "");
   const rules = [
-    [/^dawn: mug (\d+) was spiked$/, (m) => `Morning: ${gnomeName(+m[1])} was spiked in the night and is out.`],
-    [/^dawn: a spiked mug was saved by the Herbalist$/, () => "Morning: the Spiker struck, but the Herbalist saved them."],
+    [/^dawn: mug (\d+) was spiked$/, (m) => `Morning: ${gnomeName(+m[1])} drank the spiked ale and is out.`],
+    [/^dawn: mug (\d+) was spiked, but the Herbalist saved it$/, (m) => `Morning: someone spiked ${gnomeName(+m[1])}'s mug, but the Herbalist got there first. ${gnomeName(+m[1])} lives.`],
+    [/^dawn: a spiked mug was saved by the Herbalist$/, () => "Morning: someone's mug was spiked, but the Herbalist got there first."],
     [/^dawn: every mug is clean$/, () => "Morning: nobody was spiked."],
     [/^the table threw out mug (\d+)$/, (m) => `The table voted ${gnomeName(+m[1])} out.`],
     [/^no one was thrown out$/, () => "Tie or skip: nobody was thrown out."],
     [/^mug (\d+) was (.+)$/, (m) => `${gnomeName(+m[1])} turns over their card: ${m[2]}.`],
-    [/^the (gnomes|spikers) win; everyone reveals$/, (m) => `The ${m[1] === "gnomes" ? "Gnomes" : "Spikers"} won. Everyone shows their card.`],
+    [/^the (gnomes|spikers) win; everyone reveals$/, (m) => `${m[1] === "gnomes" ? "The Gnomes and the Herbalist" : spikerSide(s)} won. Every card turns over.`],
     [/^night (\d+) falls$/, (m) => `Night ${m[1]} falls.`],
     [/^day (\d+)$/, (m) => `Day ${m[1]}: time to vote.`],
     [/^roles dealt$/, () => "The cards are dealt."],
@@ -206,10 +211,10 @@ function nowText(s, me, seat) {
     case PHASE.TICKETS:
     case PHASE.SEEDS: return "Every player's browser is shuffling the deck together. Nothing for you to do; it takes about a minute.";
     case PHASE.NIGHT:
-      if (!alive) return "Night: the players left act in secret.";
+      if (!alive) return "Night: the players left act in secret. Morning comes as soon as every one of them has moved.";
       return seat?.nightDone() ? "Your night move is in. Waiting for the others." : "Your move: use your card below.";
     case PHASE.DAY:
-      if (!alive) return "Day: the players left are voting.";
+      if (!alive) return "Day: the players left argue and vote. The day ends as soon as all of them have voted.";
       return s.seats[me].vote >= 0 ? "Your vote is in. You can change it until everyone has voted." : "Your move: talk it over, then vote below.";
     case PHASE.REVEAL: return `${gnomeName(s.pending)} is out and is turning over their card.`;
     case PHASE.END: return "The game is decided. Every card is turning over.";
@@ -226,7 +231,8 @@ async function landing() {
         <h1>Someone at this table has spiked the ale.</h1>
         <p class="lead">A party game for 5 to 8 friends. Everyone gets a secret card. Each night the Spiker poisons a mug; each day the table argues and votes someone out.
         Catch the Spiker before the Spiker catches you.</p>
-        <p class="muted small">It runs on Gno.land with no dealer: the players shuffle the deck together, and zero-knowledge proofs hide every night move, even from the chain. No wallet needed to play.</p>
+        <p class="pitch"><b>Nobody has to sit out as the narrator.</b> The players' browsers shuffle and deal the cards themselves, and nobody, not even the chain, can tell who made which night move.</p>
+        <p class="muted small">Runs on Gno.land. No wallet needed to play.</p>
       </div>
       <div class="fan" aria-hidden="true">
         <img src="${CARD_ART[0]}" alt=""><img src="${CARD_ART[2]}" alt=""><img src="${CARD_ART[1]}" alt="">
@@ -241,11 +247,12 @@ async function landing() {
       </section>
       <section class="panel">
         <h2>Quick game against the house</h2>
-        <p class="muted">You and four house bots, to learn the game in about five minutes. The bots are ours: each plays only from its own card, but the server running them could work out yours.</p>
+        <p>You and four house bots. They talk, accuse and vote, so it is the fastest way to learn the game.</p>
         <div class="choices">
-          <button id="play-burner">Play with no wallet</button>
-          <button id="play-adena">Play with Adena</button>
+          <button class="primary" id="play-burner">Play now, no wallet</button>
         </div>
+        <p class="small muted">Have the <a href="https://adena.app" target="_blank" rel="noopener">Adena</a> wallet? <a href="#" id="play-adena">Play with Adena instead</a>.
+        The bots each play only from their own card, but the server that runs them could in theory work out yours: invite friends for a serious game.</p>
         <p class="status" id="say"></p>
       </section>
     </div>
@@ -259,9 +266,8 @@ async function landing() {
         <div id="tables"><p class="muted">Reading the chain…</p></div>
       </section>
       <section class="panel">
-        <h2>What the chain sees</h2>
-        <p class="sees">Who sits where, the bonds, and the public votes. That a valid night proof arrived from <b>some</b> living seat, never which one or what kind.
-        Which role sits in which ticket slot, but not which seat holds which ticket, until that seat is out and turns over its card.</p>
+        <h2>Why nobody can cheat</h2>
+        <p class="sees">The chain sees who sits where, the bonds and every vote. Each night it sees every move, a spike, a guard or a sleep and the mug it points at, and checks a proof that the move came from <b>some</b> living player holding that card. It never learns which player, so the Spiker stays hidden until their card is turned over.</p>
         <p class="sees muted small">Every proof is checked on chain by the game's realm. The relayer forwards proofs and cannot forge or change them, but it does see which connection sent each one.</p>
       </section>
     </div>`;
@@ -284,7 +290,7 @@ async function landing() {
   };
   document.getElementById("play-burner").onclick = () => play("burner");
   const ad = document.getElementById("play-adena");
-  ad.onclick = () => play("adena");
+  ad.onclick = (e) => { e.preventDefault(); play("adena"); };
   if (!hasAdena()) ad.title = "Install the Adena extension to play with your own wallet";
 
   try {
@@ -363,6 +369,9 @@ function tableView(id, { join = false, invite = "" } = {}) {
   let chosen = null;
   let busy = false;
   const activity = [];
+  const heard = []; // { round, seat, text }: every line of table talk seen on this page
+  const lastLine = {};
+  let talkKey = "";
 
   app.innerHTML = `
     <p><a href="#/">Back to the tavern</a></p>
@@ -372,9 +381,11 @@ function tableView(id, { join = false, invite = "" } = {}) {
         <section class="panel" id="guide"></section>
         <section class="panel" id="act"></section>
         <section class="panel" id="me"></section>
+        <section class="panel" id="talk" hidden><h3>Table talk</h3><ol class="talk" id="talk-feed"></ol><div id="talk-form"></div></section>
+        <section class="panel" id="recap" hidden></section>
         <details class="panel rules"><summary>How to play</summary>${RULES_HTML}</details>
-        <section class="panel"><h3>What the chain sees</h3><div id="sees" class="sees"></div></section>
-        <section class="panel"><h3>Table log</h3><ol class="log" id="log" reversed></ol></section>
+        <details class="panel"><summary>For the curious: what the chain sees</summary><div id="sees" class="sees"></div></details>
+        <details class="panel"><summary>Full table log</summary><ol class="log" id="log" reversed></ol></details>
       </div>
     </div>`;
 
@@ -428,7 +439,7 @@ function tableView(id, { join = false, invite = "" } = {}) {
     const prog = progressOf(s);
     const end = s.log.findIndex((l) => /win; everyone reveals/.test(l));
     const story = (end >= 0 ? s.log.slice(0, end + 1) : s.log).filter((l) => /dawn|threw out|no one was|was (a|the) |win;/.test(l));
-    const news = story.slice(s.phase >= PHASE.OVER ? -3 : -2).map(plain);
+    const news = story.slice(s.phase >= PHASE.OVER ? -3 : -2).map((l) => plain(l, s));
     document.getElementById("guide").innerHTML = `
       <ol class="stepper">${STEPS.map((x, k) => `<li class="${k === step ? "on" : k < step ? "done" : ""}">${x}</li>`).join("")}</ol>
       <p class="now">${esc(nowText(s, meIdx, seat))}</p>
@@ -449,12 +460,82 @@ function tableView(id, { join = false, invite = "" } = {}) {
   }
 
   function render() {
+    listen();
     renderGuide();
     renderFelt();
     renderMe();
     renderAct();
+    renderTalk();
+    renderRecap();
     renderSees();
-    document.getElementById("log").innerHTML = state.log.slice().reverse().map((l) => `<li>${esc(plain(l))}</li>`).join("");
+    document.getElementById("log").innerHTML = state.log.slice().reverse().map((l) => `<li>${esc(plain(l, state))}</li>`).join("");
+  }
+
+  // Each seat holds its latest line for the day; keep every new one so the talk reads as a thread.
+  function listen() {
+    const s = state;
+    if (s.phase !== PHASE.DAY) return;
+    s.seats.forEach((st, i) => {
+      const key = `${s.round}:${i}`;
+      if (st.said && lastLine[key] !== st.said) {
+        lastLine[key] = st.said;
+        heard.push({ round: s.round, seat: i, text: st.said });
+      }
+    });
+  }
+
+  function renderTalk() {
+    const s = state;
+    const el = document.getElementById("talk");
+    const meIdx = seat ? seat.seatIndex() : -1;
+    const canTalk = s.phase === PHASE.DAY && meIdx >= 0 && s.seats[meIdx].alive && wallet;
+    el.hidden = !(heard.length || s.phase === PHASE.DAY);
+    let feed = "", round = 0;
+    for (const h of heard) {
+      if (h.round !== round) { round = h.round; feed += `<li class="day">Day ${round}</li>`; }
+      const bot = health?.bots?.includes(s.seats[h.seat]?.addr);
+      feed += `<li><img src="${portrait(h.seat)}" alt=""><div><b>${gnomeName(h.seat)}</b>${h.seat === meIdx ? " <span class=\"muted\">(you)</span>" : bot ? " <span class=\"muted\">(house)</span>" : ""}<br>${esc(h.text)}</div></li>`;
+    }
+    const feedEl = document.getElementById("talk-feed");
+    const html = feed || `<li class="muted">Nobody has spoken yet today. Who do you suspect, and why?</li>`;
+    if (feedEl.dataset.html !== html) { feedEl.dataset.html = html; feedEl.innerHTML = html; feedEl.scrollTop = feedEl.scrollHeight; }
+    // The form is drawn once per day so a half-typed line survives every refresh.
+    const key = canTalk ? `${s.round}` : "";
+    if (key === talkKey) return;
+    talkKey = key;
+    const form = document.getElementById("talk-form");
+    form.innerHTML = canTalk ? `<form id="say-form" class="say"><input id="say-text" maxlength="${MAX_SAY}" placeholder="Say something to the table" autocomplete="off" aria-label="Your line"><button class="primary">Say</button></form>
+      <p class="small muted">Everyone at the table sees your line, under your name. On a call? Just talk.</p>` : "";
+    const f = form.querySelector("#say-form");
+    if (f) f.onsubmit = (e) => {
+      e.preventDefault();
+      const input = f.querySelector("#say-text");
+      run("Saying", async () => { await seat.say(input.value); input.value = ""; note("info", "Said."); });
+    };
+  }
+
+  // After the game: every card face up, then the story night by night.
+  function renderRecap() {
+    const s = state;
+    const el = document.getElementById("recap");
+    if (s.phase !== PHASE.OVER) { el.hidden = true; return; }
+    const cards = s.seats.map((st, i) => {
+      const role = st.revealed ? ROLE_NAMES[s.roles[st.slot]] : "?";
+      return `<li><img src="${portrait(i)}" alt=""><span><b>${gnomeName(i)}</b><br><span class="tag role-${role.toLowerCase()}">${esc(role)}</span></span></li>`;
+    }).join("");
+    let story = "", ended = false;
+    for (const raw of s.log) {
+      const l = raw.replace(/^#\d+ /, "");
+      let m;
+      if (ended) continue; // after the win every card turns over: those are shown above
+      if ((m = /^night (\d+) falls$/.exec(l))) story += `<li class="day">Night ${m[1]}</li>`;
+      else if ((m = /^day (\d+)$/.exec(l))) story += `<li class="day">Day ${m[1]}</li>`;
+      else if (/^dawn: |^the table threw out|^no one was thrown out|^mug \d+ was /.test(l)) story += `<li>${esc(plain(l, s))}</li>`;
+      else if (/^the (gnomes|spikers) win/.test(l)) { story += `<li><b>${esc(plain(l, s))}</b></li>`; ended = true; }
+    }
+    const html = `<h3>How it went</h3><ul class="cards-up">${cards}</ul><ol class="story">${story}</ol>`;
+    if (el.dataset.html !== html) { el.dataset.html = html; el.innerHTML = html; }
+    el.hidden = false;
   }
 
   function renderFelt() {
@@ -462,8 +543,8 @@ function tableView(id, { join = false, invite = "" } = {}) {
     const n = s.size;
     const meIdx = seat ? seat.seatIndex() : -1;
     const left = Math.max(0, (s.deadline - height) * BLOCK_SECONDS);
-    const clock = s.phase >= PHASE.OVER ? (s.winner === "gnomes" ? "The Gnomes won" : s.winner === "spikers" ? "The Spiker won" : s.winner ? esc(s.winner) : "") :
-      height ? (left > 0 ? `about ${left > 90 ? Math.round(left / 60) + " min" : left + " s"} left` : "time is up") : "";
+    const clock = s.phase >= PHASE.OVER ? (s.winner ? winnerText(s) : "") :
+      height ? (left > 0 ? (s.phase === PHASE.OPEN ? `open for ${left > 5400 ? Math.round(left / 3600) + " h" : Math.round(left / 60) + " min"}` : `at most ${left > 90 ? Math.round(left / 60) + " min" : left + " s"} more`) : "time is up") : "";
     let html = `<div class="center"><div class="muted small">Table ${s.id}${s.round ? ` · round ${s.round}` : ""}</div>
       <div class="phase">${esc(stageName(s))}</div><div class="clock">${clock}</div></div>`;
     for (let i = 0; i < n; i++) {
@@ -482,7 +563,8 @@ function tableView(id, { join = false, invite = "" } = {}) {
         <div><b>${gnomeName(i)}</b> <span class="muted">${i === meIdx ? "(you)" : bot ? "(house)" : ""}</span></div>
         ${st.alive ? "" : `<span class="tag">out</span>`}
         ${role ? `<span class="tag role-${role.toLowerCase()}">${role}</span>` : ""}
-        ${vote ? `<div class="vote">${vote}</div>` : ""}</div>`;
+        ${vote ? `<div class="vote">${vote}</div>` : ""}
+        ${s.phase === PHASE.DAY && st.said ? `<div class="said" title="${esc(st.said)}">${esc(st.said.length > 46 ? st.said.slice(0, 44) + "…" : st.said)}</div>` : ""}</div>`;
     }
     document.getElementById("felt").innerHTML = html;
   }
@@ -500,11 +582,10 @@ function tableView(id, { join = false, invite = "" } = {}) {
       card = `<p class="muted">You are ${gnomeName(meIdx)}, but your card's secrets are not in this browser.</p>`;
     } else if (meIdx >= 0) {
       card = `<div class="you"><img src="${portrait(meIdx)}" alt=""><p>You are <b>${gnomeName(meIdx)}</b>. Your secret card arrives once the table is full and shuffled.</p></div>`;
-    } else {
-      card = `<p class="muted">You are watching this table.</p>`;
     }
+    el.hidden = !card && !activity.length;
     el.innerHTML = `${card}
-      <ul class="log" style="margin-top:12px">${activity.map((a) => `<li class="${a.kind === "error" ? "err" : ""}">${esc(a.at)} ${esc(a.text)}</li>`).join("")}</ul>`;
+      <ul class="log" style="margin-top:${card ? 12 : 0}px">${activity.map((a) => `<li class="${a.kind === "error" ? "err" : ""}">${esc(a.at)} ${esc(a.text)}</li>`).join("")}</ul>`;
   }
 
   function renderAct() {
@@ -552,7 +633,7 @@ function tableView(id, { join = false, invite = "" } = {}) {
       if (seat.nightDone()) {
         h = `<h3>Night ${s.round}</h3><p>Your move is in. Waiting for the others: ${s.proofs} of ${s.seats.filter((x) => x.alive).length}.</p>`;
       } else if (r === 0) {
-        h = `<h3>Night ${s.round}</h3><p class="muted">Gnomes have no night move: you sleep. Your browser still sends a sleep proof that looks exactly like the Spiker's and the Herbalist's, so nobody can tell who did what.</p>
+        h = `<h3>Night ${s.round}</h3><p class="muted">Gnomes have no night move: you sleep. Your browser still sends a proof, like everyone else's, so nobody can tell from the night who holds which card.</p>
           <div class="choices"><button class="primary" id="sleep" ${busy ? "disabled" : ""}>Sleep</button></div>`;
       } else {
         const verb = r === 1 ? "Spike" : "Guard";
@@ -570,16 +651,16 @@ function tableView(id, { join = false, invite = "" } = {}) {
       h = `<h3>${s.phase === PHASE.REVEAL ? `${gnomeName(s.pending)} turns over their card` : "Everyone turns over their card"}</h3><p class="muted">A reveal proof shows which ticket a seat held, so its card becomes public. This takes a few seconds.</p>`;
     } else if (s.phase >= PHASE.OVER) {
       const won = seat && meIdx >= 0 && seat.role() !== null && ((s.winner === "spikers") === (seat.role() === 1));
-      const side = s.winner === "spikers" ? "The Spiker" : "The Gnomes and the Herbalist";
-      h = `<h3>${s.phase === PHASE.OVER ? (meIdx >= 0 ? (won ? "You won" : "You lost") : `${side} won`) : "Cancelled"}</h3>
-        <p class="muted">${s.phase === PHASE.OVER ? (meIdx >= 0 ? `${side} won. ` : "") : `${esc(s.winner)}. `}The realm has paid back every bond.</p>
+      h = `<h3>${s.phase === PHASE.OVER ? (meIdx >= 0 ? (won ? "You won" : "You lost") : winnerText(s)) : "Cancelled"}</h3>
+        <p class="muted">${s.phase === PHASE.OVER ? (meIdx >= 0 ? `${winnerText(s)}. ` : "") : `${esc(s.winner)}. `}The realm has paid back every bond.</p>
         <div class="choices"><a class="btn" href="#/">Back to the tavern</a></div>`;
     } else {
-      h = `<h3>${esc(PHASE_NAMES[s.phase])}</h3><p class="muted">${meIdx >= 0 ? "You are out of the game. You can keep watching." : "Watching."}</p>`;
+      h = meIdx >= 0 ? `<h3>You are out</h3><p class="muted">You can keep watching. Your card turns over for everyone to see.</p>` : "";
     }
     if (expired) h += `<div class="choices"><button id="close" ${busy || !wallet ? "disabled" : ""}>Move the table on</button></div><p class="small muted">The phase has run out of time. Anyone can close it.</p>`;
     if (seat && meIdx >= 0 && seat.hasSecrets()) h += `<p class="small" style="margin-top:12px"><a href="#" id="export">Back up this table's secrets</a></p>`;
     // Redraw only on change, so a click is never lost to a refresh.
+    el.hidden = !h;
     if (el.dataset.html === h) return;
     el.dataset.html = h;
     el.innerHTML = h;
@@ -620,10 +701,13 @@ function tableView(id, { join = false, invite = "" } = {}) {
   function renderSees() {
     const s = state;
     const relayerAddr = health?.relayer ? short(health.relayer) : "the relayer";
-    let t = `<p>Seats and bonds: <b>${s.seats.length}</b>. Tickets in: <b>${s.tickets.length}</b>, every one sent by ${esc(relayerAddr)}.</p>`;
-    if (s.roles.length) t += `<p>Roles by ticket slot (public): ${s.roles.map((r, k) => `${k}: ${ROLE_NAMES[r]}`).join(", ")}. Which seat holds which slot: hidden.</p>`;
+    let t = `<p>Seats and bonds: <b>${s.seats.length}</b>. Anonymous tickets: <b>${s.tickets.length}</b>, all sent by the relayer (${esc(relayerAddr)}), so no ticket can be tied to a seat.</p>`;
+    if (s.roles.length) {
+      const n = (r) => s.roles.filter((x) => x === r).length;
+      t += `<p>The deck (public): ${n(0)} Gnomes, ${n(1)} ${n(1) === 1 ? "Spiker" : "Spikers"}, ${n(2)} Herbalist. Who holds which card stays hidden until that card is turned over.</p>`;
+    }
     if (s.roles.length) t += `<p><a href="#/verify/${s.id}">Verify the deal yourself</a>: redo the shuffle from public data, no wallet.</p>`;
-    if (s.phase === PHASE.NIGHT) t += `<p>Tonight: <b>${s.proofs}</b> of ${s.seats.filter((x) => x.alive).length} night proofs. Each is valid and from a living seat; the chain cannot tell a poison from a sleep.</p>`;
+    if (s.phase === PHASE.NIGHT) t += `<p>Tonight: <b>${s.proofs}</b> of ${s.seats.filter((x) => x.alive).length} night proofs. Each move (spike, guard or sleep, and its mug) is public, and each comes with a proof that a living player holding that card made it, but not which player.</p>`;
     t += `<p class="small"><a href="${CONFIG.gnoweb}/r/${CONFIG.realm.split("gno.land/r/")[1]}:t/${s.id}" target="_blank" rel="noopener">See this table on gnoweb</a></p>`;
     document.getElementById("sees").innerHTML = t;
   }

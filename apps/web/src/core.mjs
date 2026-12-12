@@ -13,6 +13,8 @@ export const SKIP = 15;
 export const BOND = 500_000;
 // A session key pays fees only (coins always go through the wallet itself), so its daily limit
 // stays below one bond: a stolen session key cannot take a seat.
+export const MAX_SAY = 140;
+export const cleanLine = (t) => String(t ?? "").replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
 export const SESSION_CAP = 400_000;
 
 const h10 = (x) => BigInt(x).toString(16).padStart(20, "0");
@@ -150,6 +152,15 @@ export class Seat {
     this.onEvent("sending", target === SKIP ? "Voting to skip" : `Voting against mug ${target}`);
     await this.signer.call("Vote", [this.table, target], { gas: 6_500_000 });
     this.onEvent("sent", "Vote cast");
+  }
+
+  // One line of table talk for the day. The realm keeps each seat's latest line, signed by
+  // the seat's own address, and refuses anything over MAX_SAY bytes or with a line break.
+  async say(text) {
+    const line = cleanLine(text);
+    if (!line) throw new Error("Write something first.");
+    if (new TextEncoder().encode(line).length > MAX_SAY) throw new Error(`Keep it under ${MAX_SAY} characters.`);
+    await this.signer.call("Say", [this.table, line], { gas: 8_000_000 });
   }
 
   async closePhase() {
